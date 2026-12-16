@@ -56,6 +56,7 @@ export class MessagingController {
               select: {
                 waslId: true,
                 profile: { select: { displayName: true, username: true, avatarUrl: true } },
+                privacy: { select: { profileVisibility: true } },
               },
             },
           },
@@ -66,7 +67,7 @@ export class MessagingController {
     });
     return rows.map(({ participants, messages, ...conversation }) => ({
       ...conversation,
-      peer: participants[0]?.user ?? null,
+      peer: participants[0]?.user ? { ...participants[0].user, profile: participants[0].user.privacy?.profileVisibility === "NOBODY" ? null : participants[0].user.profile, privacy: undefined } : null,
       lastMessage: messages[0] ?? null,
     }));
   }
