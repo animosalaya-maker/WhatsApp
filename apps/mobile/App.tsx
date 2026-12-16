@@ -161,7 +161,7 @@ export default function App() {
   async function saveProfile() {
     setBusy(true); setError("");
     try {
-      const profile = await api<Profile>("/me/profile", token, { method: "PATCH", body: JSON.stringify({ displayName: profileName.trim(), username: profileUsername.trim() || undefined, bio: profileBio }) });
+      const profile = await api<Profile>("/me/profile", token, { method: "PATCH", body: JSON.stringify({ displayName: profileName.trim(), username: profileUsername.trim() || null, bio: profileBio }) });
       setMe(current => current ? { ...current, profile } : current);
       setProfileOpen(false);
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الملف الشخصي"); }
