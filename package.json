@@ -1,0 +1,14 @@
+{
+  "name": "wasl",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WASL self-hosted communication platform",
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "dev:api": "npm --workspace @wasl/api run start:dev",
+    "build:api": "npm --workspace @wasl/api run build",
+    "db:generate": "npm --workspace @wasl/api run db:generate",
+    "db:migrate": "npm --workspace @wasl/api run db:migrate"
+  },
+  "engines": { "node": ">=20.0.0", "npm": ">=10.0.0" }
+}

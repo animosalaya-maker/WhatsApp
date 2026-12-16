@@ -1,27 +1,25 @@
-# WASL — وَصْل
+# WASL
 
-WASL is a cross-platform communication application defined by the approved Arabic specification supplied by the project owner.
+WASL is a self-hosted communication platform. The project is developed in this repository and targets Android, iOS, and Web.
 
-## Source of truth
-- Product requirements: `WASL_Complete_Specifications_AR_FIXED(1).pdf` (13 pages).
-- This repository is the only codebase for WASL: `animosalaya-maker/WhatsApp`.
-- Do not import code, assets, configuration, or history from unrelated projects.
+## Repository layout
+- `apps/api`: NestJS API and Prisma data model
+- `apps/web`: planned Next.js web client
+- `apps/mobile`: planned React Native + Expo client
+- `brand/`: visual identity assets
+- `docs/`: product and engineering documentation
 
-## Product scope
-The approved specification covers accounts and identity, messaging, privacy and security, availability and calls, Stories, WASL LIVE, WASL REELS, communities and channels, business accounts, AI assistant, administration, and operations.
+## Local API development
+Requirements: Node.js 20+, npm 10+, Docker Compose.
 
-## Confirmed infrastructure constraints
-- Hosting must be on Hetzner only.
-- The specification names Coolify, PostgreSQL, Redis, WebSocket, WebRTC, and STUN/TURN as infrastructure components.
-- Mobile push notifications must account for Apple APNs and Firebase/FCM.
-- Deployment, monitoring, backups, and security must be designed before production launch.
+1. Copy `.env.example` to `.env`.
+2. Start dependencies: `docker compose up -d`.
+3. Install packages: `npm install`.
+4. Generate Prisma client: `npm run db:generate`.
+5. Start API: `npm run dev:api`.
+6. Health check: `http://localhost:4000/api/health`.
 
-## Current delivery phase
-Phase 1 — Foundation and accounts.
+Database migrations will be added with the first implemented account workflow. Never commit real credentials.
 
-## Engineering rules
-- Follow the approved specification; do not silently add or remove product requirements.
-- Keep secrets out of Git.
-- Never commit real credentials, tokens, private keys, or production connection strings.
-- Prefer small, reviewable changes and test each phase before moving forward.
-- Record unresolved technical choices rather than guessing.
+## Hosting
+Production is intended for the existing Hetzner server, managed through Coolify. Core services are self-hosted; no paid external SaaS is required for the initial API foundation.

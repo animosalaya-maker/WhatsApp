@@ -1,0 +1,79 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AccountProvider {
+  EMAIL
+  PHONE
+  GOOGLE
+  APPLE
+}
+
+enum SessionStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+model User {
+  id          String    @id @default(cuid())
+  waslId      String    @unique @map("wasl_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  profile     Profile?
+  accounts    Account[]
+  sessions    Session[]
+
+  @@map("users")
+}
+
+model Profile {
+  id          String   @id @default(cuid())
+  userId      String   @unique @map("user_id")
+  displayName String   @map("display_name")
+  username    String?  @unique
+  avatarUrl   String?  @map("avatar_url")
+  coverUrl    String?  @map("cover_url")
+  bio         String?
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("profiles")
+}
+
+model Account {
+  id                String          @id @default(cuid())
+  userId            String          @map("user_id")
+  provider          AccountProvider
+  providerAccountId String          @map("provider_account_id")
+  verifiedAt        DateTime?       @map("verified_at")
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt         DateTime        @default(now()) @map("created_at")
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String        @id @default(cuid())
+  userId       String        @map("user_id")
+  deviceName   String?       @map("device_name")
+  deviceType   String?       @map("device_type")
+  refreshHash  String        @map("refresh_hash")
+  status       SessionStatus @default(ACTIVE)
+  lastSeenAt   DateTime      @default(now()) @map("last_seen_at")
+  expiresAt    DateTime      @map("expires_at")
+  revokedAt    DateTime?     @map("revoked_at")
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  @@index([userId, status])
+  @@map("sessions")
+}
