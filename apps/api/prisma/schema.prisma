@@ -170,3 +170,17 @@ model UserReport {
   @@index([reporterId, createdAt])
   @@map("user_reports")
 }
+
+
+model UserPrivacySettings {
+  id                  String            @id @default(cuid())
+  userId              String            @unique @map("user_id")
+  lastSeenVisibility  PrivacyVisibility @default(CONTACTS) @map("last_seen_visibility")
+  profileVisibility   PrivacyVisibility @default(EVERYONE) @map("profile_visibility")
+  aboutVisibility     PrivacyVisibility @default(CONTACTS) @map("about_visibility")
+  readReceipts        Boolean           @default(true) @map("read_receipts")
+  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt           DateTime          @default(now()) @map("created_at")
+  updatedAt           DateTime          @updatedAt @map("updated_at")
+  @@map("user_privacy_settings")
+}
