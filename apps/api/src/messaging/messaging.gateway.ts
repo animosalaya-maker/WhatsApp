@@ -72,6 +72,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       select: { id: true },
     });
     if (!member) return { ok: false, code: "NOT_FOUND" };
+    if (await this.isBlocked(conversationId, session.userId)) return { ok: false, code: "NOT_FOUND" };
     await client.join(this.conversationRoom(conversationId));
     return { ok: true, conversationId };
   }
@@ -91,6 +92,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       select: { id: true },
     });
     if (!member) return { ok: false, code: "NOT_FOUND" };
+    if (await this.isBlocked(conversationId, session.userId)) return { ok: false, code: "NOT_FOUND" };
 
     const message = await this.prisma.message.create({
       data: { conversationId, senderId: session.userId, body },
@@ -134,6 +136,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       select: { id: true },
     });
     if (!participant) return { ok: false, code: "NOT_FOUND" };
+    if (await this.isBlocked(conversationId, session.userId)) return { ok: false, code: "NOT_FOUND" };
     const readAt = new Date();
     await this.prisma.conversationParticipant.update({
       where: { conversationId_userId: { conversationId, userId: session.userId } },
@@ -154,6 +157,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       select: { id: true },
     });
     if (!member) return { ok: false, code: "NOT_FOUND" };
+    if (await this.isBlocked(conversationId, session.userId)) return { ok: false, code: "NOT_FOUND" };
     this.server.to(this.conversationRoom(conversationId)).except(client.id).emit(
       active ? "typing:started" : "typing:stopped",
       { conversationId, userId: session.userId },
@@ -193,6 +197,20 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
 
   broadcastMessageDeleted(conversationId: string, payload: { id: string; deletedAt: Date }) {
     this.server.to(this.conversationRoom(conversationId)).emit("message:deleted", payload);
+  }
+
+  private async isBlocked(conversationId: string, userId: string): Promise<boolean> {
+    const participants = await this.prisma.conversationParticipant.findMany({ where: { conversationId }, select: { userId: true } });
+    const otherIds = participants.map(item => item.userId).filter(id => id !== userId);
+    if (!otherIds.length) return false;
+    const block = await this.prisma.userBlock.findFirst({
+      where: { OR: [
+        { blockerId: userId, blockedId: { in: otherIds } },
+        { blockerId: { in: otherIds }, blockedId: userId },
+      ] },
+      select: { id: true },
+    });
+    return Boolean(block);
   }
 
   private userRoom(userId: string) { return `user:${userId}`; }
