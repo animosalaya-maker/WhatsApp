@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "WASL",
+    "slug": "wasl",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "backgroundColor": "#080d12"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.wasl.app"
+    },
+    "android": {
+      "package": "com.wasl.app",
+      "softwareKeyboardLayoutMode": "pan"
+    }
+  }
+}

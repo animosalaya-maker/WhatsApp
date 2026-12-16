@@ -1,0 +1,355 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable,
+  ScrollView, StatusBar, StyleSheet, Text, TextInput, View
+} from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { io, Socket } from "socket.io-client";
+
+const API = (process.env.EXPO_PUBLIC_API_URL || "http://localhost:4000/api").replace(/\/$/, "");
+const SESSION_KEY = "wasl_session";
+
+type Profile = { displayName: string; username?: string | null; avatarUrl?: string | null; bio?: string | null };
+type Me = { id: string; waslId: string; profile: Profile };
+type Message = { id: string; conversationId?: string; senderId: string; body: string; createdAt: string };
+type Conversation = {
+  id: string; peer?: { waslId: string; profile?: Profile } | null;
+  lastMessage?: Message | null;
+};
+
+async function api<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${API}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init.headers || {})
+    }
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = Array.isArray(data.message) ? data.message.join("، ") : data.message;
+    throw new Error(message || "تعذّر تنفيذ الطلب");
+  }
+  return data as T;
+}
+
+export default function App() {
+  const [token, setToken] = useState("");
+  const [me, setMe] = useState<Me | null>(null);
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [targetId, setTargetId] = useState("");
+  const [draft, setDraft] = useState("");
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [active, setActive] = useState<Conversation | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [socketState, setSocketState] = useState("غير متصل");
+  const socketRef = useRef<Socket | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+  const readyRef = useRef(false);
+
+  const loadConversations = useCallback(async (auth = token) => {
+    if (!auth) return;
+    const rows = await api<Conversation[]>("/conversations", auth);
+    setConversations(rows);
+  }, [token]);
+
+  const loadHistory = useCallback(async (conversation: Conversation, auth = token) => {
+    const result = await api<{ items: Message[] }>(`/conversations/${conversation.id}/messages`, auth);
+    setMessages(result.items);
+  }, [token]);
+
+  useEffect(() => {
+    AsyncStorage.getItem(SESSION_KEY).then(saved => { if (saved) setToken(saved); });
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const profile = await api<Me>("/me", token);
+        if (cancelled) return;
+        setMe(profile);
+        await loadConversations(token);
+      } catch (e) {
+        await AsyncStorage.removeItem(SESSION_KEY);
+        if (!cancelled) {
+          setToken("");
+          setMe(null);
+          setError(e instanceof Error ? e.message : "انتهت الجلسة");
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [token, loadConversations]);
+
+  useEffect(() => {
+    if (!token) return;
+    const socket = io(API.replace(/\/api$/, "") + "/messaging", {
+      auth: { token }, transports: ["websocket", "polling"]
+    });
+    socketRef.current = socket;
+    socket.on("connect", () => setSocketState("متصل"));
+    socket.on("disconnect", () => { readyRef.current = false; setSocketState("غير متصل"); });
+    socket.on("messaging:ready", () => {
+      readyRef.current = true;
+      if (activeIdRef.current) {
+        socket.emit("conversation:join", { conversationId: activeIdRef.current });
+        socket.emit("message:read", { conversationId: activeIdRef.current });
+      }
+    });
+    socket.on("messaging:error", (payload: { message?: string }) => setError(payload?.message || "تعذّر الاتصال"));
+    socket.on("message:new", (message: Message) => {
+      if (activeIdRef.current === message.conversationId) {
+        setMessages(current => current.some(item => item.id === message.id) ? current : [...current, message]);
+      }
+      loadConversations().catch(() => undefined);
+    });
+    return () => {
+      readyRef.current = false;
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [token, loadConversations]);
+
+  useEffect(() => {
+    activeIdRef.current = active?.id ?? null;
+    if (active?.id && readyRef.current) {
+      socketRef.current?.emit("conversation:join", { conversationId: active.id });
+      socketRef.current?.emit("message:read", { conversationId: active.id });
+    }
+  }, [active?.id]);
+
+  async function authenticate() {
+    setBusy(true); setError("");
+    try {
+      const data = await api<{ session: { token: string } }>(
+        mode === "register" ? "/auth/register" : "/auth/login",
+        undefined,
+        { method: "POST", body: JSON.stringify({
+          email: email.trim(), password,
+          ...(mode === "register" ? { displayName: displayName.trim() } : {}),
+          deviceName: "WASL Mobile", deviceType: Platform.OS.toUpperCase()
+        }) }
+      );
+      await AsyncStorage.setItem(SESSION_KEY, data.session.token);
+      setToken(data.session.token);
+    } catch (e) { setError(e instanceof Error ? e.message : "فشل تسجيل الدخول"); }
+    finally { setBusy(false); }
+  }
+
+  async function openConversation(item: Conversation) {
+    setActive(item); setError("");
+    try {
+      await loadHistory(item);
+      if (readyRef.current) {
+        socketRef.current?.emit("conversation:join", { conversationId: item.id });
+        socketRef.current?.emit("message:read", { conversationId: item.id });
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذّر تحميل الرسائل"); }
+  }
+
+  async function startConversation() {
+    const normalized = targetId.trim().toUpperCase();
+    if (!normalized) return;
+    setBusy(true); setError("");
+    try {
+      await api("/conversations/direct", token, {
+        method: "POST", body: JSON.stringify({ targetWaslId: normalized })
+      });
+      const rows = await api<Conversation[]>("/conversations", token);
+      setConversations(rows);
+      const found = rows.find(row => row.peer?.waslId === normalized);
+      if (found) await openConversation(found);
+      setTargetId("");
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذّر بدء المحادثة"); }
+    finally { setBusy(false); }
+  }
+
+  async function sendMessage() {
+    if (!active || !draft.trim()) return;
+    const body = draft.trim(); setDraft("");
+    try {
+      const message = await api<Message>(`/conversations/${active.id}/messages`, token, {
+        method: "POST", body: JSON.stringify({ body })
+      });
+      setMessages(current => current.some(item => item.id === message.id) ? current : [...current, message]);
+      await loadConversations();
+    } catch (e) {
+      setDraft(body);
+      setError(e instanceof Error ? e.message : "فشل إرسال الرسالة");
+    }
+  }
+
+  async function logout() {
+    socketRef.current?.disconnect();
+    await AsyncStorage.removeItem(SESSION_KEY);
+    setToken(""); setMe(null); setActive(null); setMessages([]); setConversations([]);
+  }
+
+  const title = active?.peer?.profile?.displayName || active?.peer?.waslId || "المحادثة";
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <StatusBar barStyle="light-content" backgroundColor="#080d12" />
+      {!token || !me ? (
+        <KeyboardAvoidingView style={styles.center} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          <View style={styles.authCard}>
+            <View style={styles.logo}><Text style={styles.logoText}>W</Text></View>
+            <Text style={styles.brand}>WASL<Text style={styles.dot}>.</Text></Text>
+            <Text style={styles.muted}>مساحتك الخاصة للتواصل</Text>
+            <View style={styles.tabs}>
+              <Pressable onPress={() => setMode("login")} style={[styles.tab, mode === "login" && styles.tabActive]}><Text style={styles.tabText}>دخول</Text></Pressable>
+              <Pressable onPress={() => setMode("register")} style={[styles.tab, mode === "register" && styles.tabActive]}><Text style={styles.tabText}>حساب جديد</Text></Pressable>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {mode === "register" && <TextInput value={displayName} onChangeText={setDisplayName} placeholder="الاسم الظاهر" placeholderTextColor="#71858e" style={styles.input} />}
+              <TextInput value={email} onChangeText={setEmail} placeholder="البريد الإلكتروني" placeholderTextColor="#71858e" autoCapitalize="none" keyboardType="email-address" style={styles.input} />
+              <TextInput value={password} onChangeText={setPassword} placeholder="كلمة المرور (8 أحرف على الأقل)" placeholderTextColor="#71858e" secureTextEntry style={styles.input} />
+              {!!error && <Text style={styles.error}>{error}</Text>}
+              <Pressable disabled={busy} onPress={authenticate} style={styles.primary}>
+                {busy ? <ActivityIndicator color="#05201f" /> : <Text style={styles.primaryText}>{mode === "login" ? "دخول إلى WASL" : "إنشاء حساب WASL"}</Text>}
+              </Pressable>
+            </ScrollView>
+            <Text style={styles.tiny}>يتم حفظ جلسة الدخول على هذا الجهاز.</Text>
+          </View>
+        </KeyboardAvoidingView>
+      ) : (
+        <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          <View style={styles.header}>
+            <View style={styles.brandRow}><View style={styles.smallLogo}><Text style={styles.logoTextSmall}>W</Text></View><Text style={styles.headerBrand}>WASL<Text style={styles.dot}>.</Text></Text></View>
+            <Text style={styles.connection}>{socketState}</Text>
+            <Pressable onPress={logout}><Text style={styles.logout}>خروج</Text></Pressable>
+          </View>
+          {!active ? (
+            <View style={styles.listScreen}>
+              <Text style={styles.heading}>أهلاً {me.profile?.displayName || "بك"}</Text>
+              <View style={styles.idCard}>
+                <Text style={styles.mutedSmall}>معرّف WASL الخاص بك</Text>
+                <Text selectable style={styles.waslId}>{me.waslId}</Text>
+              </View>
+              <View style={styles.newChat}>
+                <TextInput value={targetId} onChangeText={setTargetId} placeholder="أدخل WASL ID لبدء محادثة" placeholderTextColor="#71858e" autoCapitalize="characters" style={[styles.input, styles.flexInput]} />
+                <Pressable onPress={startConversation} disabled={busy} style={styles.addButton}><Text style={styles.addText}>+</Text></Pressable>
+              </View>
+              <Text style={styles.sectionTitle}>المحادثات</Text>
+              <FlatList
+                data={conversations}
+                keyExtractor={item => item.id}
+                contentContainerStyle={styles.conversationList}
+                ListEmptyComponent={<Text style={styles.empty}>ما عندك محادثات لسه. ابدأ باستخدام WASL ID.</Text>}
+                renderItem={({ item }) => (
+                  <Pressable onPress={() => openConversation(item)} style={styles.conversation}>
+                    <View style={styles.avatar}><Text style={styles.avatarText}>{(item.peer?.profile?.displayName || item.peer?.waslId || "W").slice(0,1)}</Text></View>
+                    <View style={styles.conversationBody}>
+                      <Text style={styles.conversationName}>{item.peer?.profile?.displayName || item.peer?.waslId || "محادثة"}</Text>
+                      <Text numberOfLines={1} style={styles.preview}>{item.lastMessage?.body || "ابدأ المحادثة الآن"}</Text>
+                    </View>
+                  </Pressable>
+                )}
+              />
+            </View>
+          ) : (
+            <>
+              <View style={styles.chatHeader}>
+                <Pressable onPress={() => setActive(null)}><Text style={styles.back}>رجوع</Text></Pressable>
+                <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{active.peer?.waslId}</Text></View>
+              </View>
+              <FlatList
+                style={styles.messages}
+                contentContainerStyle={styles.messageContent}
+                data={messages}
+                keyExtractor={item => item.id}
+                renderItem={({ item }) => (
+                  <View style={[styles.messageRow, item.senderId === me.id ? styles.mine : styles.theirs]}>
+                    <View style={[styles.bubble, item.senderId === me.id ? styles.mineBubble : styles.theirBubble]}>
+                      <Text style={styles.messageText}>{item.body}</Text>
+                      <Text style={styles.messageTime}>{new Date(item.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</Text>
+                    </View>
+                  </View>
+                )}
+                ListEmptyComponent={<Text style={styles.empty}>ابدأ أول محادثة بينكما.</Text>}
+              />
+              <View style={styles.composer}>
+                <TextInput value={draft} onChangeText={setDraft} placeholder="اكتب رسالتك..." placeholderTextColor="#71858e" style={[styles.input, styles.flexInput]} multiline />
+                <Pressable onPress={sendMessage} disabled={!draft.trim()} style={styles.sendButton}><Text style={styles.sendText}>إرسال</Text></Pressable>
+              </View>
+            </>
+          )}
+          {!!error && <Pressable style={styles.errorToast} onPress={() => setError("")}><Text style={styles.errorToastText}>{error} ×</Text></Pressable>}
+        </KeyboardAvoidingView>
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: "#080d12" },
+  center: { flex: 1, justifyContent: "center", padding: 20 },
+  authCard: { maxHeight: "90%", padding: 25, borderRadius: 24, borderWidth: 1, borderColor: "#243b44", backgroundColor: "#0d171f" },
+  logo: { width: 62, height: 62, borderRadius: 20, alignSelf: "center", alignItems: "center", justifyContent: "center", backgroundColor: "#25dfcf", marginBottom: 12 },
+  logoText: { color: "#05201f", fontSize: 36, fontWeight: "900" },
+  brand: { color: "#edf7f8", fontSize: 28, fontWeight: "900", letterSpacing: 5, textAlign: "center" },
+  dot: { color: "#25dfcf" },
+  muted: { color: "#82949e", textAlign: "center", marginTop: 7, marginBottom: 20 },
+  tabs: { flexDirection: "row", backgroundColor: "#091117", padding: 4, borderRadius: 11, marginBottom: 15 },
+  tab: { flex: 1, padding: 11, alignItems: "center", borderRadius: 8 },
+  tabActive: { backgroundColor: "#1b3038" },
+  tabText: { color: "#edf7f8", fontWeight: "700" },
+  input: { backgroundColor: "#091219", borderWidth: 1, borderColor: "#263943", borderRadius: 11, paddingHorizontal: 13, paddingVertical: 13, color: "#edf7f8", marginBottom: 11, textAlign: "right" },
+  primary: { backgroundColor: "#25dfcf", padding: 14, borderRadius: 11, alignItems: "center", marginTop: 4 },
+  primaryText: { color: "#05201f", fontWeight: "800" },
+  tiny: { color: "#71858e", fontSize: 11, textAlign: "center", marginTop: 16 },
+  error: { color: "#ff8888", marginBottom: 10, textAlign: "right" },
+  screen: { flex: 1 },
+  header: { height: 58, paddingHorizontal: 15, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomWidth: 1, borderBottomColor: "#1d2b35" },
+  brandRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  smallLogo: { width: 30, height: 30, borderRadius: 10, backgroundColor: "#25dfcf", alignItems: "center", justifyContent: "center" },
+  logoTextSmall: { color: "#05201f", fontWeight: "900", fontSize: 18 },
+  headerBrand: { color: "#edf7f8", fontWeight: "900", letterSpacing: 2 },
+  connection: { color: "#82949e", fontSize: 11 },
+  logout: { color: "#25dfcf", fontSize: 12 },
+  listScreen: { flex: 1, padding: 16 },
+  heading: { color: "#edf7f8", fontSize: 22, fontWeight: "800", marginBottom: 14, textAlign: "right" },
+  idCard: { backgroundColor: "#101f27", borderWidth: 1, borderColor: "#1b3940", borderRadius: 13, padding: 14, marginBottom: 14 },
+  mutedSmall: { color: "#82949e", fontSize: 11, textAlign: "right" },
+  waslId: { color: "#25dfcf", fontWeight: "800", fontSize: 16, marginTop: 5, textAlign: "right" },
+  newChat: { flexDirection: "row", gap: 8, alignItems: "center" },
+  flexInput: { flex: 1, marginBottom: 0 },
+  addButton: { width: 48, height: 48, backgroundColor: "#25dfcf", borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  addText: { color: "#05201f", fontSize: 27, fontWeight: "700" },
+  sectionTitle: { color: "#edf7f8", fontSize: 17, fontWeight: "700", textAlign: "right", marginTop: 20, marginBottom: 8 },
+  conversationList: { paddingBottom: 25 },
+  conversation: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: "#17242c" },
+  avatar: { width: 42, height: 42, borderRadius: 14, backgroundColor: "#1d5e61", alignItems: "center", justifyContent: "center" },
+  avatarText: { color: "#9ffff5", fontWeight: "800", fontSize: 17 },
+  conversationBody: { flex: 1, gap: 4 },
+  conversationName: { color: "#edf7f8", fontWeight: "700", textAlign: "right" },
+  preview: { color: "#82949e", fontSize: 11, textAlign: "right" },
+  empty: { color: "#82949e", textAlign: "center", padding: 25, lineHeight: 23 },
+  chatHeader: { height: 62, paddingHorizontal: 15, flexDirection: "row", alignItems: "center", gap: 16, borderBottomWidth: 1, borderBottomColor: "#1d2b35" },
+  back: { color: "#25dfcf", fontWeight: "700" },
+  chatTitle: { flex: 1 },
+  messages: { flex: 1 },
+  messageContent: { padding: 15, gap: 12, flexGrow: 1, justifyContent: "flex-end" },
+  messageRow: { flexDirection: "row" },
+  mine: { justifyContent: "flex-end" },
+  theirs: { justifyContent: "flex-start" },
+  bubble: { maxWidth: "85%", padding: 12, borderRadius: 15 },
+  mineBubble: { backgroundColor: "#10413f", borderWidth: 1, borderColor: "#17635e" },
+  theirBubble: { backgroundColor: "#14232c", borderWidth: 1, borderColor: "#243943" },
+  messageText: { color: "#edf7f8", fontSize: 14, lineHeight: 22, textAlign: "right" },
+  messageTime: { color: "#88a7a7", fontSize: 9, marginTop: 5, textAlign: "left" },
+  composer: { flexDirection: "row", gap: 9, padding: 12, borderTopWidth: 1, borderTopColor: "#1d2b35" },
+  sendButton: { backgroundColor: "#25dfcf", borderRadius: 11, paddingHorizontal: 15, justifyContent: "center" },
+  sendText: { color: "#05201f", fontWeight: "800" },
+  errorToast: { margin: 10, padding: 10, backgroundColor: "#421f25", borderRadius: 9 },
+  errorToastText: { color: "#ffdce0", textAlign: "right", fontSize: 12 }
+});

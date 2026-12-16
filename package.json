@@ -3,14 +3,21 @@
   "version": "0.1.0",
   "private": true,
   "description": "WASL self-hosted communication platform",
-  "workspaces": ["apps/*"],
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
     "dev:api": "npm --workspace @wasl/api run start:dev",
     "build:api": "npm --workspace @wasl/api run build",
     "dev:web": "npm --workspace @wasl/web run dev",
     "build:web": "npm --workspace @wasl/web run build",
     "db:generate": "npm --workspace @wasl/api run db:generate",
-    "db:migrate": "npm --workspace @wasl/api run db:migrate"
+    "db:migrate": "npm --workspace @wasl/api run db:migrate",
+    "dev:mobile": "npm --workspace @wasl/mobile run start",
+    "typecheck:mobile": "npm --workspace @wasl/mobile run typecheck"
   },
-  "engines": { "node": ">=20.0.0", "npm": ">=10.0.0" }
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
 }
