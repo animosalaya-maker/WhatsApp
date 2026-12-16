@@ -64,3 +64,67 @@ test("attachment validation uses file signatures, not client MIME or extension",
   assert.equal(controller.detectAllowedFile(Buffer.from("<script>alert(1)</script>")), null);
   assert.equal(controller.detectAllowedFile(Buffer.from("not a pdf")), null);
 });
+
+
+test("attachment upload stores a signature-validated file and broadcasts after commit", async () => {
+  const fs = require("node:fs/promises");
+  const os = require("node:os");
+  const path = require("node:path");
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wasl-media-"));
+  const previous = process.env.MEDIA_STORAGE_DIR;
+  process.env.MEDIA_STORAGE_DIR = root;
+  const events = [];
+  const message = { id: "message_file", conversationId: "conversation_1", senderId: "user_1", body: "[attachment]" };
+  const attachment = { id: "attachment_1", originalName: "photo.png", mimeType: "image/png", size: 9 };
+  const controller = new MessagingController({
+    conversationParticipant: { findUnique: async () => ({ id: "membership_1" }) },
+    $transaction: async (callback) => callback({
+      message: { create: async () => message },
+      messageAttachment: { create: async ({ data }) => { assert.equal(data.mimeType, "image/png"); assert.match(data.sha256, /^[a-f0-9]{64}$/); return attachment; } },
+      conversation: { update: async () => events.push("conversation-updated") },
+    }),
+  }, { broadcastMessage: (_id, payload) => { events.push("broadcast"); assert.equal(payload.attachment, attachment); } });
+  try {
+    const buffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    const result = await controller.uploadAttachment(
+      { userId: "user_1" },
+      "conversation_1",
+      { buffer, originalname: "../../photo.png", mimetype: "text/html", size: buffer.length },
+    );
+    assert.equal(result.message, message);
+    assert.equal(result.attachment, attachment);
+    assert.deepEqual(events, ["conversation-updated", "broadcast"]);
+    const files = await fs.readdir(root);
+    assert.equal(files.length, 1);
+    assert.match(files[0], /^[0-9a-f-]+\.png$/);
+    assert.deepEqual(await fs.readFile(path.join(root, files[0])), buffer);
+  } finally {
+    if (previous === undefined) delete process.env.MEDIA_STORAGE_DIR;
+    else process.env.MEDIA_STORAGE_DIR = previous;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("attachment download rejects non-members and does not disclose attachment existence", async () => {
+  let queried = false;
+  const controller = new MessagingController({
+    conversationParticipant: { findUnique: async () => null },
+    messageAttachment: { findFirst: async () => { queried = true; return null; } },
+  }, {});
+  await assert.rejects(
+    controller.downloadAttachment({ userId: "intruder" }, "private_conversation", "secret_attachment"),
+    (error) => error && error.status === 404,
+  );
+  assert.equal(queried, false);
+});
+
+test("attachment download returns not found when attachment is absent from the member conversation", async () => {
+  const controller = new MessagingController({
+    conversationParticipant: { findUnique: async () => ({ id: "membership_1" }) },
+    messageAttachment: { findFirst: async () => null },
+  }, {});
+  await assert.rejects(
+    controller.downloadAttachment({ userId: "user_1" }, "conversation_1", "missing_attachment"),
+    (error) => error && error.status === 404,
+  );
+});
