@@ -212,7 +212,7 @@ export default function App() {
             <ScrollView keyboardShouldPersistTaps="handled">
               {mode === "register" && <TextInput value={displayName} onChangeText={setDisplayName} placeholder="الاسم الظاهر" placeholderTextColor="#71858e" style={styles.input} />}
               <TextInput value={email} onChangeText={setEmail} placeholder="البريد الإلكتروني" placeholderTextColor="#71858e" autoCapitalize="none" keyboardType="email-address" style={styles.input} />
-              <TextInput value={password} onChangeText={setPassword} placeholder="كلمة المرور (8 أحرف على الأقل)" placeholderTextColor="#71858e" secureTextEntry style={styles.input} />
+              <TextInput value={password} onChangeText={setPassword} placeholder="كلمة المرور (10 أحرف على الأقل)" placeholderTextColor="#71858e" secureTextEntry style={styles.input} />
               {!!error && <Text style={styles.error}>{error}</Text>}
               <Pressable disabled={busy} onPress={authenticate} style={styles.primary}>
                 {busy ? <ActivityIndicator color="#05201f" /> : <Text style={styles.primaryText}>{mode === "login" ? "دخول إلى WASL" : "إنشاء حساب WASL"}</Text>}

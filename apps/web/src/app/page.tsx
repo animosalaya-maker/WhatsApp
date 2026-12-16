@@ -177,7 +177,7 @@ export default function Home() {
         <form onSubmit={authenticate} className="auth-form">
           {mode === "register" && <label>الاسم الظاهر<input value={displayName} onChange={e => setDisplayName(e.target.value)} required placeholder="كيف سيظهر اسمك؟" /></label>}
           <label>البريد الإلكتروني<input type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="name@example.com" /></label>
-          <label>كلمة المرور<input type="password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8} placeholder="8 أحرف على الأقل" /></label>
+          <label>كلمة المرور<input type="password" value={password} onChange={e => setPassword(e.target.value)} required minLength={10} placeholder="10 أحرف على الأقل" /></label>
           {error && <p className="error">{error}</p>}
           <button className="primary wide" disabled={busy}>{busy ? "لحظة..." : mode === "login" ? "دخول إلى WASL" : "إنشاء حساب WASL"}</button>
         </form>
