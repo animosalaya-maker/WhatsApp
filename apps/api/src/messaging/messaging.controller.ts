@@ -9,6 +9,7 @@ import { SessionAuthGuard } from "../auth/session-auth.guard";
 import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
 import { CreateDirectDto } from "./dto/create-direct.dto";
 import { SendMessageDto } from "./dto/send-message.dto";
+import { EditMessageDto } from "./dto/edit-message.dto";
 import { MessagingGateway } from "./messaging.gateway";
 
 @Controller("conversations")
@@ -152,6 +153,50 @@ export class MessagingController {
     });
     this.gateway.broadcastMessage(conversationId, message);
     return message;
+  }
+
+  @Patch(":id/messages/:messageId")
+  async editMessage(
+    @CurrentSession() session: WaslSession,
+    @Param("id") conversationId: string,
+    @Param("messageId") messageId: string,
+    @Body() dto: EditMessageDto,
+  ) {
+    await this.assertMember(conversationId, session.userId);
+    const existing = await this.prisma.message.findFirst({
+      where: { id: messageId, conversationId, senderId: session.userId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!existing) throw new NotFoundException("Message not found.");
+    const message = await this.prisma.message.update({
+      where: { id: messageId },
+      data: { body: dto.body.trim(), editedAt: new Date() },
+      select: { id: true, conversationId: true, senderId: true, body: true, createdAt: true, editedAt: true },
+    });
+    this.gateway.broadcastMessageUpdated(conversationId, message);
+    return message;
+  }
+
+  @Post(":id/messages/:messageId/delete")
+  async deleteMessage(
+    @CurrentSession() session: WaslSession,
+    @Param("id") conversationId: string,
+    @Param("messageId") messageId: string,
+  ) {
+    await this.assertMember(conversationId, session.userId);
+    const existing = await this.prisma.message.findFirst({
+      where: { id: messageId, conversationId, senderId: session.userId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!existing) throw new NotFoundException("Message not found.");
+    const deletedAt = new Date();
+    const message = await this.prisma.message.update({
+      where: { id: messageId },
+      data: { body: "This message was deleted.", deletedAt },
+      select: { id: true, conversationId: true, senderId: true, body: true, createdAt: true, deletedAt: true },
+    });
+    this.gateway.broadcastMessageDeleted(conversationId, { id: message.id, deletedAt });
+    return { ok: true, message };
   }
 
   @Get(":id/messages")
