@@ -11,6 +11,7 @@ type Conversation = {
   lastMessage?: Message | null;
 };
 type Me = { id: string; waslId: string; profile?: Profile | null };
+type PrivacySettings = { lastSeenVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; profileVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; aboutVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; readReceipts: boolean };
 const API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/$/, "");
 
 export default function Home() {
@@ -26,6 +27,9 @@ export default function Home() {
   const [draft, setDraft] = useState("");
   const [targetId, setTargetId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [safetyOpen, setSafetyOpen] = useState(false);
+  const [privacy, setPrivacy] = useState<PrivacySettings>({ lastSeenVisibility: "CONTACTS", profileVisibility: "EVERYONE", aboutVisibility: "CONTACTS", readReceipts: true });
+  const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
   const [error, setError] = useState("");
   const [socketState, setSocketState] = useState("غير متصل");
   const [typing, setTyping] = useState(false);
@@ -69,6 +73,7 @@ export default function Home() {
         if (cancelled) return;
         setMe(profile);
         await loadConversations();
+        await loadSafety();
       } catch (e) {
         window.localStorage.removeItem("wasl_session");
         setToken("");
@@ -216,6 +221,42 @@ export default function Home() {
     } catch (e) { setError(e instanceof Error ? e.message : "فشل تنزيل الملف"); }
   }
 
+  async function loadSafety() {
+    try {
+      const [settings, blocks] = await Promise.all([request("/safety/privacy"), request("/safety/blocks")]);
+      setPrivacy(settings); setBlockedUsers(blocks);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل إعدادات الأمان"); }
+  }
+
+  async function savePrivacy(patch: Partial<PrivacySettings>) {
+    try {
+      const updated = await request("/safety/privacy", { method: "PATCH", body: JSON.stringify(patch) });
+      setPrivacy(updated);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الخصوصية"); }
+  }
+
+  async function blockActiveUser() {
+    const waslId = active?.peer?.waslId;
+    if (!waslId || !window.confirm("حظر هذا المستخدم؟ لن تتمكنوا من مراسلة بعضكما.")) return;
+    try {
+      await request("/safety/blocks", { method: "POST", body: JSON.stringify({ targetWaslId: waslId }) });
+      setActive(null); setMessages([]); await loadSafety(); await loadConversations();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حظر المستخدم"); }
+  }
+
+  async function reportActiveUser() {
+    const waslId = active?.peer?.waslId;
+    if (!waslId) return;
+    const reason = window.prompt("سبب الإبلاغ: SPAM أو HARASSMENT أو IMPERSONATION أو INAPPROPRIATE_CONTENT أو OTHER", "SPAM");
+    if (!reason) return;
+    const normalized = reason.trim().toUpperCase();
+    if (!["SPAM", "HARASSMENT", "IMPERSONATION", "INAPPROPRIATE_CONTENT", "OTHER"].includes(normalized)) { setError("سبب الإبلاغ غير صالح"); return; }
+    try {
+      await request("/safety/reports", { method: "POST", body: JSON.stringify({ targetWaslId: waslId, reason: normalized }) });
+      setError("تم إرسال البلاغ للمراجعة");
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إرسال البلاغ"); }
+  }
+
   async function logout() {
     socketRef.current?.disconnect();
     try { await request("/sessions/current", { method: "DELETE" }); } catch { /* local logout must still complete */ }
@@ -256,6 +297,17 @@ export default function Home() {
           <div className="side-heading"><div><span className="eyebrow">مساحتك</span><h1>المحادثات</h1></div><div className="avatar">{(me.profile?.displayName || "W").slice(0,1)}</div></div>
           <div className="id-card"><span>معرّف WASL الخاص بك</span><strong>{me.waslId}</strong><button onClick={() => navigator.clipboard?.writeText(me.waslId)}>نسخ المعرّف</button></div>
           <form className="new-chat" onSubmit={startDirect}><input value={targetId} onChange={e => setTargetId(e.target.value)} placeholder="أدخل WASL ID لبدء محادثة" /><button aria-label="بدء محادثة">+</button></form>
+          <button className="ghost safety-toggle" onClick={() => setSafetyOpen(value => !value)}>{safetyOpen ? "إغلاق الخصوصية والأمان" : "الخصوصية والأمان"}</button>
+          {safetyOpen && <div className="safety-panel">
+            <strong>إعدادات الخصوصية</strong>
+            <label>آخر ظهور<select value={privacy.lastSeenVisibility} onChange={e => savePrivacy({ lastSeenVisibility: e.target.value as PrivacySettings["lastSeenVisibility"] })}><option value="EVERYONE">الجميع</option><option value="CONTACTS">جهات الاتصال</option><option value="NOBODY">لا أحد</option></select></label>
+            <label>الصورة والملف الشخصي<select value={privacy.profileVisibility} onChange={e => savePrivacy({ profileVisibility: e.target.value as PrivacySettings["profileVisibility"] })}><option value="EVERYONE">الجميع</option><option value="CONTACTS">جهات الاتصال</option><option value="NOBODY">لا أحد</option></select></label>
+            <label>النبذة<select value={privacy.aboutVisibility} onChange={e => savePrivacy({ aboutVisibility: e.target.value as PrivacySettings["aboutVisibility"] })}><option value="EVERYONE">الجميع</option><option value="CONTACTS">جهات الاتصال</option><option value="NOBODY">لا أحد</option></select></label>
+            <label className="privacy-check"><input type="checkbox" checked={privacy.readReceipts} onChange={e => savePrivacy({ readReceipts: e.target.checked })}/> مؤشرات القراءة</label>
+            <strong>المستخدمون المحظورون</strong>
+            {blockedUsers.map(item => <div className="blocked-item" key={item.blocked.waslId}><span>{item.blocked.profile?.displayName || item.blocked.waslId}</span><button onClick={async () => { await request("/safety/blocks/" + item.blocked.waslId, { method: "DELETE" }); await loadSafety(); }}>إلغاء الحظر</button></div>)}
+            {!blockedUsers.length && <small>لا يوجد مستخدمون محظورون.</small>}
+          </div>}
           <div className="conversation-list">
             {conversations.map(c => <button key={c.id} className={active?.id === c.id ? "conversation active" : "conversation"} onClick={() => openConversation(c)}>
               <div className="avatar">{(c.peer?.profile?.displayName || c.peer?.waslId || "?").slice(0,1)}</div>
@@ -268,7 +320,7 @@ export default function Home() {
         </aside>
         <section className="chat-panel">
           {active ? <>
-            <div className="chat-header"><div className="avatar">{(activeTitle || "W").slice(0,1)}</div><div><strong>{activeTitle}</strong><span>{active.peer?.waslId || "محادثة خاصة"}</span></div><span className="secure-label">● اتصال WASL</span></div>
+            <div className="chat-header"><div className="avatar">{(activeTitle || "W").slice(0,1)}</div><div><strong>{activeTitle}</strong><span>{active.peer?.waslId || "محادثة خاصة"}</span></div><span className="secure-label">● اتصال WASL</span><div className="chat-safety"><button onClick={reportActiveUser}>إبلاغ</button><button onClick={blockActiveUser}>حظر</button></div></div>
             <div className="messages">
               <div className="date-chip">بداية المحادثة</div>
               {messages.map(m => <div key={m.id} className={m.senderId === me.id ? "message-row mine" : "message-row"}><div className="bubble">{m.body !== "[attachment]" && m.body}{!m.deletedAt && (m.attachments || (m.attachment ? [m.attachment] : [])).map(a => <button type="button" className="attachment-link" key={a.id} onClick={() => downloadAttachment(a)}>📎 {a.originalName} · {(a.size / 1024).toFixed(1)} KB</button>)}<time>{new Date(m.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}{m.editedAt ? " · معدّلة" : ""}</time>{m.senderId === me.id && !m.deletedAt && <span className="message-actions"><button type="button" onClick={() => editMessage(m)}>تعديل</button><button type="button" onClick={() => deleteMessage(m)}>حذف</button></span>}</div></div>)}
