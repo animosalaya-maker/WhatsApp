@@ -169,9 +169,11 @@ export class MessagingController {
       select: { id: true },
     });
     if (!existing) throw new NotFoundException("Message not found.");
+    const body = dto.body.trim();
+    if (!body) throw new BadRequestException("Message cannot be empty.");
     const message = await this.prisma.message.update({
       where: { id: messageId },
-      data: { body: dto.body.trim(), editedAt: new Date() },
+      data: { body, editedAt: new Date() },
       select: { id: true, conversationId: true, senderId: true, body: true, createdAt: true, editedAt: true },
     });
     this.gateway.broadcastMessageUpdated(conversationId, message);
