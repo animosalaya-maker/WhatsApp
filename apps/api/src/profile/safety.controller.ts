@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, NotFoundException, Param, Post, UseGuards, BadRequestException, ConflictException } from "@nestjs/common";
-import { IsIn, IsOptional, IsString, MaxLength } from "class-validator";
+import { Body, Controller, Delete, Get, NotFoundException, Param, Post, UseGuards, BadRequestException, ConflictException, Patch } from "@nestjs/common";
+import { IsBoolean, IsIn, IsOptional, IsString, MaxLength } from "class-validator";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SessionAuthGuard } from "../auth/session-auth.guard";
@@ -10,7 +10,7 @@ class BlockUserDto {
   @MaxLength(24)
   targetWaslId!: string;
 }
-class ReportUserDto {
+class PrivacySettingsDto {\n  @IsOptional() @IsIn(["EVERYONE", "CONTACTS", "NOBODY"]) lastSeenVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";\n  @IsOptional() @IsIn(["EVERYONE", "CONTACTS", "NOBODY"]) profileVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";\n  @IsOptional() @IsIn(["EVERYONE", "CONTACTS", "NOBODY"]) aboutVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";\n  @IsOptional() @IsBoolean() readReceipts?: boolean;\n}\nclass ReportUserDto {
   @IsString()
   @MaxLength(24)
   targetWaslId!: string;
@@ -26,6 +26,26 @@ class ReportUserDto {
 @UseGuards(SessionAuthGuard)
 export class SafetyController {
   constructor(private readonly prisma: PrismaService) {}
+
+  @Get("privacy")
+  async getPrivacy(@CurrentSession() session: WaslSession) {
+    return this.prisma.userPrivacySettings.upsert({
+      where: { userId: session.userId },
+      create: { userId: session.userId },
+      update: {},
+      select: { lastSeenVisibility: true, profileVisibility: true, aboutVisibility: true, readReceipts: true },
+    });
+  }
+
+  @Patch("privacy")
+  async updatePrivacy(@CurrentSession() session: WaslSession, @Body() dto: PrivacySettingsDto) {
+    return this.prisma.userPrivacySettings.upsert({
+      where: { userId: session.userId },
+      create: { userId: session.userId, ...dto },
+      update: { ...dto },
+      select: { lastSeenVisibility: true, profileVisibility: true, aboutVisibility: true, readReceipts: true },
+    });
+  }
 
   @Get("blocks")
   async listBlocks(@CurrentSession() session: WaslSession) {
