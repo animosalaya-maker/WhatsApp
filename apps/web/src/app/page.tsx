@@ -158,8 +158,9 @@ export default function Home() {
     } catch (e) { setDraft(body); setError(e instanceof Error ? e.message : "فشل إرسال الرسالة"); }
   }
 
-  function logout() {
+  async function logout() {
     socketRef.current?.disconnect();
+    try { await request("/sessions/current", { method: "DELETE" }); } catch { /* local logout must still complete */ }
     window.localStorage.removeItem("wasl_session");
     setToken(""); setMe(null); setActive(null); setMessages([]); setConversations([]);
   }

@@ -3,7 +3,7 @@ import {
   ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable,
   ScrollView, StatusBar, StyleSheet, Text, TextInput, View
 } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { io, Socket } from "socket.io-client";
 
@@ -66,7 +66,7 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
-    AsyncStorage.getItem(SESSION_KEY).then(saved => { if (saved) setToken(saved); });
+    SecureStore.getItemAsync(SESSION_KEY).then(saved => { if (saved) setToken(saved); });
   }, []);
 
   useEffect(() => {
@@ -79,7 +79,7 @@ export default function App() {
         setMe(profile);
         await loadConversations(token);
       } catch (e) {
-        await AsyncStorage.removeItem(SESSION_KEY);
+        await SecureStore.deleteItemAsync(SESSION_KEY);
         if (!cancelled) {
           setToken("");
           setMe(null);
@@ -139,7 +139,7 @@ export default function App() {
           deviceName: "WASL Mobile", deviceType: Platform.OS.toUpperCase()
         }) }
       );
-      await AsyncStorage.setItem(SESSION_KEY, data.session.token);
+      await SecureStore.setItemAsync(SESSION_KEY, data.session.token, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
       setToken(data.session.token);
     } catch (e) { setError(e instanceof Error ? e.message : "فشل تسجيل الدخول"); }
     finally { setBusy(false); }
