@@ -231,7 +231,7 @@ export class MessagingController {
       select: { id: true, conversation: { select: { participants: { select: { userId: true } } } } },
     });
     if (!membership) throw new NotFoundException("Conversation not found.");
-    for (const participant of membership.conversation.participants) {
+    for (const participant of membership.conversation?.participants ?? []) {
       if (participant.userId !== userId) await this.assertNotBlocked(userId, participant.userId);
     }
   }
