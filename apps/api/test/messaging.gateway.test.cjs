@@ -43,3 +43,23 @@ test("WebSocket message send persists before broadcasting to the conversation ro
   assert.equal(result.message, message);
   assert.deepEqual(events, ["persist", "update", "broadcast"]);
 });
+
+
+test("read receipts are not broadcast when the user disables them", async () => {
+  const events = [];
+  const gateway = new MessagingGateway({
+    session: { findFirst: async () => ({ id: "session_1", userId: "user_1" }) },
+    conversationParticipant: {
+      findUnique: async () => ({ id: "member_1" }),
+      findMany: async () => [{ userId: "user_1" }, { userId: "user_2" }],
+      update: async () => undefined,
+    },
+    userBlock: { findFirst: async () => null },
+    userPrivacySettings: { findUnique: async () => ({ readReceipts: false }) },
+  });
+  gateway.server = { to: () => ({ emit: () => events.push("broadcast") }) };
+  const result = await gateway.markRead(socket(), { conversationId: "conversation_1" });
+  assert.equal(result.ok, true);
+  assert.equal(result.receiptShared, false);
+  assert.deepEqual(events, []);
+});
