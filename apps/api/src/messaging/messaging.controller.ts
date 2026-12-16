@@ -25,6 +25,7 @@ export class MessagingController {
     });
     if (!target) throw new NotFoundException("WASL ID was not found.");
     if (target.id === session.userId) throw new ForbiddenException("You cannot start a direct conversation with yourself.");
+    await this.assertNotBlocked(session.userId, target.id);
 
     const directKey = [session.userId, target.id].sort().join(":");
     const conversation = await this.prisma.conversation.upsert({
@@ -227,8 +228,22 @@ export class MessagingController {
   private async assertMember(conversationId: string, userId: string) {
     const membership = await this.prisma.conversationParticipant.findUnique({
       where: { conversationId_userId: { conversationId, userId } },
-      select: { id: true },
+      select: { id: true, conversation: { select: { participants: { select: { userId: true } } } } },
     });
     if (!membership) throw new NotFoundException("Conversation not found.");
+    for (const participant of membership.conversation.participants) {
+      if (participant.userId !== userId) await this.assertNotBlocked(userId, participant.userId);
+    }
+  }
+
+  private async assertNotBlocked(userId: string, otherUserId: string) {
+    const block = await this.prisma.userBlock.findFirst({
+      where: { OR: [
+        { blockerId: userId, blockedId: otherUserId },
+        { blockerId: otherUserId, blockedId: userId },
+      ] },
+      select: { id: true },
+    });
+    if (block) throw new NotFoundException("Conversation not found.");
   }
 }
