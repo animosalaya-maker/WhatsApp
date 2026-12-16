@@ -190,8 +190,14 @@ export default function App() {
 
   async function logout() {
     socketRef.current?.disconnect();
-    await AsyncStorage.removeItem(SESSION_KEY);
-    setToken(""); setMe(null); setActive(null); setMessages([]); setConversations([]);
+    try {
+      await api("/sessions/current", token, { method: "DELETE" });
+    } catch {
+      // Always clear the local session, even when the API is unreachable.
+    } finally {
+      await SecureStore.deleteItemAsync(SESSION_KEY);
+      setToken(""); setMe(null); setActive(null); setMessages([]); setConversations([]);
+    }
   }
 
   const title = active?.peer?.profile?.displayName || active?.peer?.waslId || "المحادثة";
