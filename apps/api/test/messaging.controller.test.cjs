@@ -23,11 +23,11 @@ test("message history validates cursor and returns chronological page", async ()
   const result = await controller.history({ userId: "user_1" }, "conversation_1");
   assert.deepEqual(result.items.map((m) => m.id), ["m1", "m2"]);
   assert.equal(result.hasMore, false);
-  assert.equal(query.take, 50);
+  assert.equal(query.take, 51);
   assert.equal(query.where.deletedAt, null);
   await assert.rejects(
     controller.history({ userId: "user_1" }, "conversation_1", "not-a-date"),
-    (error) => error && error.status === 404,
+    (error) => error && error.status === 400,
   );
 });
 
