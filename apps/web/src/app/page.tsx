@@ -4,7 +4,8 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { io, Socket } from "socket.io-client";
 
 type Profile = { displayName: string; username?: string | null; avatarUrl?: string | null };
-type Message = { id: string; senderId: string; body: string; createdAt: string };
+type Attachment = { id: string; originalName: string; mimeType: string; size: number };
+type Message = { id: string; senderId: string; body: string; createdAt: string; attachment?: Attachment; attachments?: Attachment[] };
 type Conversation = {
   id: string; type: string; updatedAt: string; peer?: { waslId: string; profile?: Profile | null } | null;
   lastMessage?: Message | null;
@@ -32,6 +33,7 @@ export default function Home() {
   const socketReadyRef = useRef(false);
   const activeConversationIdRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const request = useCallback(async (path: string, init: RequestInit = {}, auth = token) => {
     const response = await fetch(`${API}/api${path}`, {
@@ -158,6 +160,34 @@ export default function Home() {
     } catch (e) { setDraft(body); setError(e instanceof Error ? e.message : "فشل إرسال الرسالة"); }
   }
 
+
+  async function uploadAttachment(file?: File) {
+    if (!file || !active) return;
+    setError(""); setBusy(true);
+    try {
+      const form = new FormData(); form.append("file", file);
+      const response = await fetch(`${API}/api/conversations/${active.id}/attachments`, {
+        method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "تعذر رفع الملف");
+      setMessages(current => current.some(m => m.id === result.message.id) ? current : [...current, result.message]);
+      await loadConversations();
+    } catch (e) { setError(e instanceof Error ? e.message : "فشل رفع الملف"); }
+    finally { setBusy(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
+  }
+
+  async function downloadAttachment(attachment: Attachment) {
+    if (!active) return;
+    try {
+      const response = await fetch(`${API}/api/conversations/${active.id}/attachments/${attachment.id}`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!response.ok) throw new Error("تعذر تنزيل المرفق");
+      const blob = await response.blob(); const url = URL.createObjectURL(blob);
+      const link = document.createElement("a"); link.href = url; link.download = attachment.originalName;
+      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+    } catch (e) { setError(e instanceof Error ? e.message : "فشل تنزيل الملف"); }
+  }
+
   async function logout() {
     socketRef.current?.disconnect();
     try { await request("/sessions/current", { method: "DELETE" }); } catch { /* local logout must still complete */ }
@@ -213,11 +243,11 @@ export default function Home() {
             <div className="chat-header"><div className="avatar">{(activeTitle || "W").slice(0,1)}</div><div><strong>{activeTitle}</strong><span>{active.peer?.waslId || "محادثة خاصة"}</span></div><span className="secure-label">● اتصال WASL</span></div>
             <div className="messages">
               <div className="date-chip">بداية المحادثة</div>
-              {messages.map(m => <div key={m.id} className={m.senderId === me.id ? "message-row mine" : "message-row"}><div className="bubble">{m.body}<time>{new Date(m.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</time></div></div>)}
+              {messages.map(m => <div key={m.id} className={m.senderId === me.id ? "message-row mine" : "message-row"}><div className="bubble">{m.body !== "[attachment]" && m.body}{(m.attachments || (m.attachment ? [m.attachment] : [])).map(a => <button type="button" className="attachment-link" key={a.id} onClick={() => downloadAttachment(a)}>📎 {a.originalName} · {(a.size / 1024).toFixed(1)} KB</button>)}<time>{new Date(m.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</time></div></div>)}
               {typing && <div className="typing">يكتب الآن...</div>}
               <div ref={bottomRef} />
             </div>
-            <form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e => setDraft(e.target.value)} onFocus={() => socketRef.current?.emit("typing:start", { conversationId: active.id })} onBlur={() => socketRef.current?.emit("typing:stop", { conversationId: active.id })} placeholder="اكتب رسالتك هنا..." /><button className="send-button" disabled={!draft.trim()}>إرسال <span>➤</span></button></form>
+            <form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e => setDraft(e.target.value)} onFocus={() => socketRef.current?.emit("typing:start", { conversationId: active.id })} onBlur={() => socketRef.current?.emit("typing:stop", { conversationId: active.id })} placeholder="اكتب رسالتك هنا..." /><input ref={fileInputRef} className="file-input-hidden" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={e => uploadAttachment(e.target.files?.[0])} /><button type="button" className="attach-button" disabled={busy} onClick={() => fileInputRef.current?.click()} aria-label="إرفاق ملف">📎</button><button className="send-button" disabled={!draft.trim()}>إرسال <span>➤</span></button></form>
           </> : <div className="welcome"><div className="welcome-orb">W</div><h2>أهلاً بك في WASL</h2><p>اختر محادثة من القائمة أو ابدأ محادثة جديدة باستخدام WASL ID.</p><span>مساحتك الخاصة، أينما كنت.</span></div>}
           {error && <button className="toast" onClick={() => setError("")}>{error} ×</button>}
         </section>
