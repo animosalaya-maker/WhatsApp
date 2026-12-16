@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable,
+  ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, Switch,
   ScrollView, StatusBar, StyleSheet, Text, TextInput, View
 } from "react-native";
 import * as SecureStore from "expo-secure-store";
@@ -15,6 +15,7 @@ const SESSION_KEY = "wasl_session";
 
 type Profile = { displayName: string; username?: string | null; avatarUrl?: string | null; bio?: string | null };
 type Me = { id: string; waslId: string; profile: Profile };
+type PrivacySettings = { lastSeenVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; profileVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; aboutVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; readReceipts: boolean };
 type Attachment = { id: string; originalName: string; mimeType: string; size: number };
 type Message = { id: string; conversationId?: string; senderId: string; body: string; createdAt: string; attachment?: Attachment; attachments?: Attachment[] };
 type Conversation = {
@@ -54,6 +55,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [socketState, setSocketState] = useState("غير متصل");
+  const [safetyOpen, setSafetyOpen] = useState(false);
+  const [privacy, setPrivacy] = useState<PrivacySettings>({ lastSeenVisibility: "CONTACTS", profileVisibility: "EVERYONE", aboutVisibility: "CONTACTS", readReceipts: true });
+  const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
   const socketRef = useRef<Socket | null>(null);
   const activeIdRef = useRef<string | null>(null);
   const readyRef = useRef(false);
@@ -82,6 +86,7 @@ export default function App() {
         if (cancelled) return;
         setMe(profile);
         await loadConversations(token);
+        await loadSafety();
       } catch (e) {
         await SecureStore.deleteItemAsync(SESSION_KEY);
         if (!cancelled) {
@@ -130,6 +135,44 @@ export default function App() {
       socketRef.current?.emit("message:read", { conversationId: active.id });
     }
   }, [active?.id]);
+
+  async function loadSafety() {
+    try {
+      const [settings, blocks] = await Promise.all([
+        api<PrivacySettings>("/safety/privacy", token),
+        api<any[]>("/safety/blocks", token)
+      ]);
+      setPrivacy(settings); setBlockedUsers(blocks);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل إعدادات الأمان"); }
+  }
+
+  async function savePrivacy(patch: Partial<PrivacySettings>) {
+    try { setPrivacy(await api<PrivacySettings>("/safety/privacy", token, { method: "PATCH", body: JSON.stringify(patch) })); }
+    catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الخصوصية"); }
+  }
+
+  async function blockActiveUser() {
+    const waslId = active?.peer?.waslId;
+    if (!waslId) return;
+    Alert.alert("حظر المستخدم", "لن تتمكنوا من مراسلة بعضكما بعد الحظر.", [
+      { text: "إلغاء", style: "cancel" },
+      { text: "حظر", style: "destructive", onPress: async () => {
+        try {
+          await api("/safety/blocks", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId }) });
+          setActive(null); setMessages([]); await loadSafety(); await loadConversations();
+        } catch (e) { setError(e instanceof Error ? e.message : "تعذر حظر المستخدم"); }
+      } }
+    ]);
+  }
+
+  async function reportActiveUser() {
+    const waslId = active?.peer?.waslId;
+    if (!waslId) return;
+    try {
+      await api("/safety/reports", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId, reason: "SPAM" }) });
+      setError("تم إرسال البلاغ للمراجعة");
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إرسال البلاغ"); }
+  }
 
   async function authenticate() {
     setBusy(true); setError("");
@@ -285,6 +328,17 @@ export default function App() {
                 <TextInput value={targetId} onChangeText={setTargetId} placeholder="أدخل WASL ID لبدء محادثة" placeholderTextColor="#71858e" autoCapitalize="characters" style={[styles.input, styles.flexInput]} />
                 <Pressable onPress={startConversation} disabled={busy} style={styles.addButton}><Text style={styles.addText}>+</Text></Pressable>
               </View>
+              <Pressable style={styles.safetyToggle} onPress={() => setSafetyOpen(value => !value)}><Text style={styles.safetyText}>{safetyOpen ? "إغلاق الخصوصية والأمان" : "الخصوصية والأمان"}</Text></Pressable>
+              {safetyOpen && <View style={styles.safetyPanel}>
+                <Text style={styles.sectionTitle}>آخر ظهور: {privacy.lastSeenVisibility === "EVERYONE" ? "الجميع" : privacy.lastSeenVisibility === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text>
+                <View style={styles.privacyChoices}>{(["EVERYONE", "CONTACTS", "NOBODY"] as const).map(value => <Pressable key={value} onPress={() => savePrivacy({ lastSeenVisibility: value })}><Text style={styles.safetyText}>{value === "EVERYONE" ? "الجميع" : value === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text></Pressable>)}</View>
+                <Text style={styles.sectionTitle}>الصورة الشخصية: {privacy.profileVisibility === "EVERYONE" ? "الجميع" : privacy.profileVisibility === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text>
+                <View style={styles.privacyChoices}>{(["EVERYONE", "CONTACTS", "NOBODY"] as const).map(value => <Pressable key={value} onPress={() => savePrivacy({ profileVisibility: value })}><Text style={styles.safetyText}>{value === "EVERYONE" ? "الجميع" : value === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text></Pressable>)}</View>
+                <View style={styles.privacySwitch}><Text style={styles.safetyText}>مؤشرات القراءة</Text><Switch value={privacy.readReceipts} onValueChange={value => savePrivacy({ readReceipts: value })} /></View>
+                <Text style={styles.sectionTitle}>المحظورون</Text>
+                {blockedUsers.map(item => <View key={item.blocked.waslId} style={styles.blockedRow}><Text style={styles.preview}>{item.blocked.profile?.displayName || item.blocked.waslId}</Text><Pressable onPress={async () => { await api("/safety/blocks/" + item.blocked.waslId, token, { method: "DELETE" }); await loadSafety(); }}><Text style={styles.safetyText}>إلغاء الحظر</Text></Pressable></View>)}
+                {!blockedUsers.length && <Text style={styles.preview}>لا يوجد محظورون.</Text>}
+              </View>}
               <Text style={styles.sectionTitle}>المحادثات</Text>
               <FlatList
                 data={conversations}
@@ -306,7 +360,7 @@ export default function App() {
             <>
               <View style={styles.chatHeader}>
                 <Pressable onPress={() => setActive(null)}><Text style={styles.back}>رجوع</Text></Pressable>
-                <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{active.peer?.waslId}</Text></View>
+                <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{active.peer?.waslId}</Text></View><Pressable onPress={reportActiveUser}><Text style={styles.safetyText}>إبلاغ</Text></Pressable><Pressable onPress={blockActiveUser}><Text style={styles.logout}>حظر</Text></Pressable>
               </View>
               <FlatList
                 style={styles.messages}
@@ -374,6 +428,12 @@ const styles = StyleSheet.create({
   addButton: { width: 48, height: 48, backgroundColor: "#25dfcf", borderRadius: 11, alignItems: "center", justifyContent: "center" },
   addText: { color: "#05201f", fontSize: 27, fontWeight: "700" },
   sectionTitle: { color: "#edf7f8", fontSize: 17, fontWeight: "700", textAlign: "right", marginTop: 20, marginBottom: 8 },
+  safetyToggle: { padding: 12, borderWidth: 1, borderColor: "#24545a", borderRadius: 10, marginTop: 14 },
+  safetyPanel: { padding: 12, marginTop: 8, borderRadius: 12, backgroundColor: "#101f27", gap: 8 },
+  safetyText: { color: "#25dfcf", fontSize: 12, fontWeight: "700" },
+  privacyChoices: { flexDirection: "row", justifyContent: "space-around", paddingVertical: 5 },
+  privacySwitch: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  blockedRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 },
   conversationList: { paddingBottom: 25 },
   conversation: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: "#17242c" },
   avatar: { width: 42, height: 42, borderRadius: 14, backgroundColor: "#1d5e61", alignItems: "center", justifyContent: "center" },
