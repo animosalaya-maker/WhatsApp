@@ -10,7 +10,7 @@ export class UpdateProfileDto {
   @IsOptional()
   @IsString()
   @Matches(/^[a-zA-Z0-9_]{3,24}$/)
-  username?: string;
+  username?: string | null;
 
   @IsOptional()
   @IsString()
