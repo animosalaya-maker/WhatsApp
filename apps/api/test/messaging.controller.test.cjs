@@ -128,3 +128,50 @@ test("attachment download returns not found when attachment is absent from the m
     (error) => error && error.status === 404,
   );
 });
+
+
+test("editing a message is restricted to its author and broadcasts the update", async () => {
+  const events = [];
+  const saved = { id: "m1", conversationId: "c1", senderId: "u1", body: "updated", editedAt: new Date() };
+  const controller = new MessagingController({
+    conversationParticipant: { findUnique: async () => ({ id: "member" }) },
+    message: {
+      findFirst: async (args) => { assert.deepEqual(args.where, { id: "m1", conversationId: "c1", senderId: "u1", deletedAt: null }); return { id: "m1" }; },
+      update: async (args) => { assert.equal(args.data.body, "updated"); assert.ok(args.data.editedAt instanceof Date); return saved; },
+    },
+  }, { broadcastMessageUpdated: (id, message) => { events.push("broadcast"); assert.equal(id, "c1"); assert.equal(message, saved); } });
+  assert.equal(await controller.editMessage({ userId: "u1" }, "c1", "m1", { body: " updated " }), saved);
+  assert.deepEqual(events, ["broadcast"]);
+});
+
+test("editing another user's message is rejected without modifying it", async () => {
+  let updated = false;
+  const controller = new MessagingController({
+    conversationParticipant: { findUnique: async () => ({ id: "member" }) },
+    message: { findFirst: async () => null, update: async () => { updated = true; } },
+  }, { broadcastMessageUpdated: () => assert.fail("must not broadcast") });
+  await assert.rejects(
+    controller.editMessage({ userId: "intruder" }, "c1", "m1", { body: "tampered" }),
+    (error) => error && error.status === 404,
+  );
+  assert.equal(updated, false);
+});
+
+test("deleting a message soft-deletes it and broadcasts the deletion", async () => {
+  let updateArgs;
+  const events = [];
+  const saved = { id: "m1", conversationId: "c1", senderId: "u1", body: "This message was deleted.", deletedAt: new Date() };
+  const controller = new MessagingController({
+    conversationParticipant: { findUnique: async () => ({ id: "member" }) },
+    message: {
+      findFirst: async () => ({ id: "m1" }),
+      update: async (args) => { updateArgs = args; return saved; },
+    },
+  }, { broadcastMessageDeleted: (id, payload) => { events.push(payload); assert.equal(id, "c1"); } });
+  const result = await controller.deleteMessage({ userId: "u1" }, "c1", "m1");
+  assert.equal(result.ok, true);
+  assert.equal(updateArgs.where.id, "m1");
+  assert.equal(updateArgs.data.body, "This message was deleted.");
+  assert.ok(updateArgs.data.deletedAt instanceof Date);
+  assert.equal(events[0].id, "m1");
+});
