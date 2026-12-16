@@ -4,11 +4,12 @@ import { SessionAuthGuard } from "../auth/session-auth.guard";
 import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
 import { CreateDirectDto } from "./dto/create-direct.dto";
 import { SendMessageDto } from "./dto/send-message.dto";
+import { MessagingGateway } from "./messaging.gateway";
 
 @Controller("conversations")
 @UseGuards(SessionAuthGuard)
 export class MessagingController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly gateway: MessagingGateway) {}
 
   @Post("direct")
   async createDirect(@CurrentSession() session: WaslSession, @Body() dto: CreateDirectDto) {
@@ -78,6 +79,7 @@ export class MessagingController {
       where: { id: conversationId },
       data: { updatedAt: new Date() },
     });
+    this.gateway.broadcastMessage(conversationId, message);
     return message;
   }
 
