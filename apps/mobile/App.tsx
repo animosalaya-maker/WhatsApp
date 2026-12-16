@@ -53,6 +53,8 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [active, setActive] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [socketState, setSocketState] = useState("غير متصل");
@@ -75,9 +77,35 @@ export default function App() {
   }, [token]);
 
   const loadHistory = useCallback(async (conversation: Conversation, auth = token) => {
-    const result = await api<{ items: Message[] }>(`/conversations/${conversation.id}/messages`, auth);
-    setMessages(result.items);
+    setHistoryLoading(true);
+    try {
+      const result = await api<{ items: Message[]; hasMore: boolean }>(`/conversations/${conversation.id}/messages`, auth);
+      setMessages(result.items);
+      setHistoryHasMore(result.hasMore);
+    } finally {
+      setHistoryLoading(false);
+    }
   }, [token]);
+
+  const loadOlderMessages = useCallback(async () => {
+    if (!active || !historyHasMore || historyLoading || messages.length === 0) return;
+    const oldest = messages[0];
+    setHistoryLoading(true);
+    try {
+      const result = await api<{ items: Message[]; hasMore: boolean }>(
+        `/conversations/${active.id}/messages?before=${encodeURIComponent(oldest.createdAt)}`, token
+      );
+      setMessages(current => {
+        const known = new Set(current.map(message => message.id));
+        return [...result.items.filter(message => !known.has(message.id)), ...current];
+      });
+      setHistoryHasMore(result.hasMore);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذّر تحميل الرسائل الأقدم");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [active, historyHasMore, historyLoading, messages, token]);
 
   useEffect(() => {
     SecureStore.getItemAsync(SESSION_KEY).then(saved => { if (saved) setToken(saved); });
@@ -408,6 +436,9 @@ export default function App() {
                 <Pressable onPress={() => setActive(null)}><Text style={styles.back}>رجوع</Text></Pressable>
                 <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{active.peer?.waslId}</Text></View><Pressable onPress={reportActiveUser}><Text style={styles.safetyText}>إبلاغ</Text></Pressable><Pressable onPress={blockActiveUser}><Text style={styles.logout}>حظر</Text></Pressable>
               </View>
+              {historyHasMore && <Pressable onPress={loadOlderMessages} disabled={historyLoading} style={styles.loadOlder}>
+                {historyLoading ? <ActivityIndicator color="#25dfcf" /> : <Text style={styles.safetyText}>تحميل الرسائل الأقدم</Text>}
+              </Pressable>}
               <FlatList
                 style={styles.messages}
                 contentContainerStyle={styles.messageContent}
@@ -492,6 +523,7 @@ const styles = StyleSheet.create({
   back: { color: "#25dfcf", fontWeight: "700" },
   chatTitle: { flex: 1 },
   messages: { flex: 1 },
+  loadOlder: { alignSelf: "center", paddingHorizontal: 16, paddingVertical: 9, marginTop: 8, borderRadius: 10, backgroundColor: "#10252c" },
   messageContent: { padding: 15, gap: 12, flexGrow: 1, justifyContent: "flex-end" },
   messageRow: { flexDirection: "row" },
   mine: { justifyContent: "flex-end" },
