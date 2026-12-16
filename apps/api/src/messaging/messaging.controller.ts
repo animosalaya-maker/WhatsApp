@@ -173,7 +173,8 @@ export class MessagingController {
       },
       orderBy: { createdAt: "desc" },
       take: 50,
-      select: { id: true, senderId: true, body: true, createdAt: true, editedAt: true },
+      select: { id: true, senderId: true, body: true, createdAt: true, editedAt: true,
+        attachments: { select: { id: true, originalName: true, mimeType: true, size: true, createdAt: true } } },
     });
     return { items: messages.reverse(), hasMore: messages.length === 50 };
   }
