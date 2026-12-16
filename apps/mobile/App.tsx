@@ -196,7 +196,8 @@ export default function App() {
     if (!active) return;
     try {
       setBusy(true); setError("");
-      const target = `${FileSystem.cacheDirectory || ""}${file.originalName.replace(/[\\\\/\\\\\\0-\\\\x1f]/g, "_") || "wasl-file"}`;
+      const safeName = file.originalName.split(/[\\\\/]/).pop()?.replace(/[\\u0000-\\u001f]/g, "_") || "wasl-file";
+      const target = `${FileSystem.cacheDirectory || ""}${safeName}`;
       const result = await FileSystem.downloadAsync(
         `${API}/conversations/${active.id}/attachments/${file.id}`,
         target,
