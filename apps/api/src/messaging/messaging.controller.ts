@@ -216,19 +216,25 @@ export class MessagingController {
     @CurrentSession() session: WaslSession,
     @Param("id") conversationId: string,
     @Query("before") before?: string,
+    @Query("beforeId") beforeId?: string,
   ) {
     await this.assertMember(conversationId, session.userId);
     const beforeDate = before ? new Date(before) : undefined;
-    if (before && (!beforeDate || Number.isNaN(beforeDate.getTime()))) {
-      throw new NotFoundException("Invalid message cursor.");
+    if ((before && (!beforeDate || Number.isNaN(beforeDate.getTime()))) || (!!before !== !!beforeId)) {
+      throw new BadRequestException("Invalid message cursor.");
     }
     const messages = await this.prisma.message.findMany({
       where: {
         conversationId,
         deletedAt: null,
-        ...(beforeDate ? { createdAt: { lt: beforeDate } } : {}),
+        ...(beforeDate && beforeId ? {
+          OR: [
+            { createdAt: { lt: beforeDate } },
+            { createdAt: beforeDate, id: { lt: beforeId } },
+          ],
+        } : {}),
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 50,
       select: { id: true, senderId: true, body: true, createdAt: true, editedAt: true,
         attachments: { select: { id: true, originalName: true, mimeType: true, size: true, createdAt: true } } },
