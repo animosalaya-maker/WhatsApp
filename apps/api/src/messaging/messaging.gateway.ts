@@ -187,6 +187,14 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     this.server.to(this.conversationRoom(conversationId)).emit("message:new", message);
   }
 
+  broadcastMessageUpdated(conversationId: string, message: { id: string; conversationId: string; senderId: string; body: string; createdAt: Date; editedAt: Date | null }) {
+    this.server.to(this.conversationRoom(conversationId)).emit("message:updated", message);
+  }
+
+  broadcastMessageDeleted(conversationId: string, payload: { id: string; deletedAt: Date }) {
+    this.server.to(this.conversationRoom(conversationId)).emit("message:deleted", payload);
+  }
+
   private userRoom(userId: string) { return `user:${userId}`; }
   private conversationRoom(id: string) { return `conversation:${id}`; }
 }
