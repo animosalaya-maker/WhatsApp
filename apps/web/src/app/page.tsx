@@ -5,7 +5,7 @@ import { io, Socket } from "socket.io-client";
 
 type Profile = { displayName: string; username?: string | null; avatarUrl?: string | null };
 type Attachment = { id: string; originalName: string; mimeType: string; size: number };
-type Message = { id: string; senderId: string; body: string; createdAt: string; attachment?: Attachment; attachments?: Attachment[] };
+type Message = { id: string; senderId: string; body: string; createdAt: string; editedAt?: string | null; deletedAt?: string | null; attachment?: Attachment; attachments?: Attachment[] };
 type Conversation = {
   id: string; type: string; updatedAt: string; peer?: { waslId: string; profile?: Profile | null } | null;
   lastMessage?: Message | null;
@@ -96,6 +96,16 @@ export default function Home() {
       if (active?.id === message.conversationId) setMessages((current) => current.some(m => m.id === message.id) ? current : [...current, message]);
       loadConversations().catch(() => undefined);
     });
+    socket.on("message:updated", (message: Message & { conversationId: string }) => {
+      if (activeConversationIdRef.current === message.conversationId) {
+        setMessages(current => current.map(item => item.id === message.id ? { ...item, ...message } : item));
+      }
+      loadConversations().catch(() => undefined);
+    });
+    socket.on("message:deleted", (payload: { id: string; deletedAt: string }) => {
+      setMessages(current => current.map(item => item.id === payload.id ? { ...item, body: "This message was deleted.", deletedAt: payload.deletedAt, attachments: [], attachment: undefined } : item));
+      loadConversations().catch(() => undefined);
+    });
     socket.on("typing:started", (payload) => { if (payload.conversationId === active?.id) setTyping(true); });
     socket.on("typing:stopped", (payload) => { if (payload.conversationId === active?.id) setTyping(false); });
     return () => { socketReadyRef.current = false; socket.disconnect(); socketRef.current = null; };
@@ -160,6 +170,24 @@ export default function Home() {
     } catch (e) { setDraft(body); setError(e instanceof Error ? e.message : "فشل إرسال الرسالة"); }
   }
 
+
+  async function editMessage(message: Message) {
+    const body = window.prompt("تعديل الرسالة", message.body);
+    if (body === null || !body.trim() || body.trim() === message.body) return;
+    try {
+      const updated = await request(`/conversations/${active?.id}/messages/${message.id}`, { method: "PATCH", body: JSON.stringify({ body: body.trim() }) });
+      setMessages(current => current.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تعديل الرسالة"); }
+  }
+
+  async function deleteMessage(message: Message) {
+    if (!active || !window.confirm("هل تريد حذف هذه الرسالة؟")) return;
+    try {
+      const result = await request(`/conversations/${active.id}/messages/${message.id}`, { method: "DELETE" });
+      setMessages(current => current.map(item => item.id === message.id ? { ...item, ...result.message, attachments: [], attachment: undefined } : item));
+      await loadConversations();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حذف الرسالة"); }
+  }
 
   async function uploadAttachment(file?: File) {
     if (!file || !active) return;
@@ -243,7 +271,7 @@ export default function Home() {
             <div className="chat-header"><div className="avatar">{(activeTitle || "W").slice(0,1)}</div><div><strong>{activeTitle}</strong><span>{active.peer?.waslId || "محادثة خاصة"}</span></div><span className="secure-label">● اتصال WASL</span></div>
             <div className="messages">
               <div className="date-chip">بداية المحادثة</div>
-              {messages.map(m => <div key={m.id} className={m.senderId === me.id ? "message-row mine" : "message-row"}><div className="bubble">{m.body !== "[attachment]" && m.body}{(m.attachments || (m.attachment ? [m.attachment] : [])).map(a => <button type="button" className="attachment-link" key={a.id} onClick={() => downloadAttachment(a)}>📎 {a.originalName} · {(a.size / 1024).toFixed(1)} KB</button>)}<time>{new Date(m.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</time></div></div>)}
+              {messages.map(m => <div key={m.id} className={m.senderId === me.id ? "message-row mine" : "message-row"}><div className="bubble">{m.body !== "[attachment]" && m.body}{!m.deletedAt && (m.attachments || (m.attachment ? [m.attachment] : [])).map(a => <button type="button" className="attachment-link" key={a.id} onClick={() => downloadAttachment(a)}>📎 {a.originalName} · {(a.size / 1024).toFixed(1)} KB</button>)}<time>{new Date(m.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}{m.editedAt ? " · معدّلة" : ""}</time>{m.senderId === me.id && !m.deletedAt && <span className="message-actions"><button type="button" onClick={() => editMessage(m)}>تعديل</button><button type="button" onClick={() => deleteMessage(m)}>حذف</button></span>}</div></div>)}
               {typing && <div className="typing">يكتب الآن...</div>}
               <div ref={bottomRef} />
             </div>
