@@ -5,7 +5,7 @@ WASL is a self-hosted communication platform. The project is developed in this r
 ## Repository layout
 - `apps/api`: NestJS API, account endpoints, Prisma data model and Socket.IO messaging gateway
 - `apps/web`: responsive Next.js web client
-- `apps/mobile`: planned React Native + Expo client
+- `apps/mobile`: React Native + Expo client
 - `brand/`: visual identity assets
 - `docs/`: product and engineering documentation
 
@@ -26,4 +26,4 @@ Set `NEXT_PUBLIC_API_URL` to the public API origin when the web client is hosted
 Never commit real credentials or session tokens.
 
 ## Hosting
-Production is intended for the existing Hetzner server, managed through Coolify. Core services are self-hosted; no paid external SaaS is required for the initial API foundation.
+Production is intended for the existing Hetzner server, managed through Coolify. Core services are self-hosted; no paid external SaaS is required for the initial API foundation. Configure a persistent Coolify volume mounted at `/var/lib/wasl/media` and set `MEDIA_STORAGE_DIR=/var/lib/wasl/media` on the API service before accepting uploads. Apply Prisma migrations during deployment. This repository change does not itself deploy or modify the Hetzner server.
