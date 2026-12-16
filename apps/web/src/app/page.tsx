@@ -29,6 +29,7 @@ export default function Home() {
   const [socketState, setSocketState] = useState("غير متصل");
   const [typing, setTyping] = useState(false);
   const socketRef = useRef<Socket | null>(null);
+  const socketReadyRef = useRef(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const request = useCallback(async (path: string, init: RequestInit = {}, auth = token) => {
@@ -79,7 +80,11 @@ export default function Home() {
     const socket = io(`${API}/messaging`, { auth: { token }, transports: ["websocket", "polling"] });
     socketRef.current = socket;
     socket.on("connect", () => setSocketState("متصل"));
-    socket.on("disconnect", () => setSocketState("غير متصل"));
+    socket.on("messaging:ready", () => {
+      socketReadyRef.current = true;
+      if (active?.id) socket.emit("conversation:join", { conversationId: active.id });
+    });
+    socket.on("disconnect", () => { socketReadyRef.current = false; setSocketState("غير متصل"); });
     socket.on("messaging:error", (payload) => setError(payload?.message || "مشكلة بالاتصال"));
     socket.on("message:new", (message: Message & { conversationId: string }) => {
       if (active?.id === message.conversationId) setMessages((current) => current.some(m => m.id === message.id) ? current : [...current, message]);
@@ -87,8 +92,15 @@ export default function Home() {
     });
     socket.on("typing:started", (payload) => { if (payload.conversationId === active?.id) setTyping(true); });
     socket.on("typing:stopped", (payload) => { if (payload.conversationId === active?.id) setTyping(false); });
-    return () => { socket.disconnect(); socketRef.current = null; };
-  }, [token, active?.id, loadConversations]);
+    return () => { socketReadyRef.current = false; socket.disconnect(); socketRef.current = null; };
+  }, [token, loadConversations]);
+
+  useEffect(() => {
+    if (active?.id && socketReadyRef.current) {
+      socketRef.current?.emit("conversation:join", { conversationId: active.id });
+      socketRef.current?.emit("message:read", { conversationId: active.id });
+    }
+  }, [active?.id]);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
 
@@ -111,16 +123,22 @@ export default function Home() {
     setActive(conversation); setTyping(false);
     try {
       await loadHistory(conversation);
-      socketRef.current?.emit("conversation:join", { conversationId: conversation.id });
-      socketRef.current?.emit("message:read", { conversationId: conversation.id });
+      if (socketReadyRef.current) {
+        socketRef.current?.emit("conversation:join", { conversationId: conversation.id });
+        socketRef.current?.emit("message:read", { conversationId: conversation.id });
+      }
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل المحادثة"); }
   }
 
   async function startDirect(event: FormEvent) {
     event.preventDefault(); setError("");
     try {
-      const conversation = await request("/conversations/direct", { method: "POST", body: JSON.stringify({ targetWaslId: targetId.trim() }) });
-      setTargetId(""); await loadConversations(); await openConversation(conversation);
+      await request("/conversations/direct", { method: "POST", body: JSON.stringify({ targetWaslId: targetId.trim().toUpperCase() }) });
+      setTargetId("");
+      const rows = await request("/conversations");
+      setConversations(rows);
+      const conversation = rows.find((row: Conversation) => row.peer?.waslId === targetId.trim().toUpperCase());
+      if (conversation) await openConversation(conversation);
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر بدء المحادثة"); }
   }
 
@@ -130,7 +148,7 @@ export default function Home() {
     const body = draft.trim(); setDraft("");
     try {
       const result = await request(`/conversations/${active.id}/messages`, { method: "POST", body: JSON.stringify({ body }) });
-      setMessages(current => [...current, result]);
+      setMessages(current => current.some(message => message.id === result.id) ? current : [...current, result]);
       await loadConversations();
     } catch (e) { setDraft(body); setError(e instanceof Error ? e.message : "فشل إرسال الرسالة"); }
   }
