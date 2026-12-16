@@ -1,4 +1,9 @@
-import { Body, Controller, Get, NotFoundException, Param, Post, Query, UseGuards, ForbiddenException } from "@nestjs/common";
+import { Body, Controller, Get, NotFoundException, Param, Post, Query, UseGuards, ForbiddenException, UploadedFile, UseInterceptors, BadRequestException, StreamableFile } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { createReadStream } from "node:fs";
+import { mkdir, writeFile, unlink } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { basename, extname, join } from "node:path";
 import { PrismaService } from "../prisma/prisma.service";
 import { SessionAuthGuard } from "../auth/session-auth.guard";
 import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
@@ -62,6 +67,72 @@ export class MessagingController {
       peer: participants[0]?.user ?? null,
       lastMessage: messages[0] ?? null,
     }));
+  }
+
+  @Post(":id/attachments")
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async uploadAttachment(
+    @CurrentSession() session: WaslSession,
+    @Param("id") conversationId: string,
+    @UploadedFile() file?: any,
+  ) {
+    await this.assertMember(conversationId, session.userId);
+    if (!file?.buffer || !Buffer.isBuffer(file.buffer)) throw new BadRequestException("A file is required.");
+    const detected = this.detectAllowedFile(file.buffer);
+    if (!detected) throw new BadRequestException("Only JPEG, PNG, WebP images and PDF documents are supported.");
+    const root = process.env.MEDIA_STORAGE_DIR || "/var/lib/wasl/media";
+    const storageKey = `${randomUUID()}.${detected.extension}`;
+    const destination = join(root, storageKey);
+    await mkdir(root, { recursive: true, mode: 0o750 });
+    await writeFile(destination, file.buffer, { flag: "wx", mode: 0o640 });
+    try {
+      const originalName = basename(String(file.originalname || "file")).replace(/[\\u0000-\\u001f\\u007f]/g, "").slice(0, 255) || "file";
+      const sha256 = createHash("sha256").update(file.buffer).digest("hex");
+      const result = await this.prisma.$transaction(async (tx: any) => {
+        const message = await tx.message.create({
+          data: { conversationId, senderId: session.userId, body: "[attachment]" },
+          select: { id: true, conversationId: true, senderId: true, body: true, createdAt: true },
+        });
+        const attachment = await tx.messageAttachment.create({
+          data: { messageId: message.id, uploaderId: session.userId, storageKey, originalName, mimeType: detected.mimeType, size: file.size, sha256 },
+          select: { id: true, originalName: true, mimeType: true, size: true, sha256: true, createdAt: true },
+        });
+        await tx.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+        return { message, attachment };
+      });
+      this.gateway.broadcastMessage(conversationId, { ...result.message, attachment: result.attachment });
+      return result;
+    } catch (error) {
+      await unlink(destination).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  @Get(":id/attachments/:attachmentId")
+  async downloadAttachment(
+    @CurrentSession() session: WaslSession,
+    @Param("id") conversationId: string,
+    @Param("attachmentId") attachmentId: string,
+  ) {
+    await this.assertMember(conversationId, session.userId);
+    const attachment = await this.prisma.messageAttachment.findFirst({
+      where: { id: attachmentId, message: { conversationId, deletedAt: null } },
+      select: { storageKey: true, originalName: true, mimeType: true },
+    });
+    if (!attachment) throw new NotFoundException("Attachment not found.");
+    const root = process.env.MEDIA_STORAGE_DIR || "/var/lib/wasl/media";
+    return new StreamableFile(createReadStream(join(root, attachment.storageKey)), {
+      type: attachment.mimeType,
+      disposition: `attachment; filename="attachment"; filename*=UTF-8''${encodeURIComponent(attachment.originalName)}`,
+    });
+  }
+
+  private detectAllowedFile(buffer: Buffer): { mimeType: string; extension: string } | null {
+    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return { mimeType: "image/jpeg", extension: "jpg" };
+    if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { mimeType: "image/png", extension: "png" };
+    if (buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return { mimeType: "image/webp", extension: "webp" };
+    if (buffer.length >= 5 && buffer.toString("ascii", 0, 5) === "%PDF-") return { mimeType: "application/pdf", extension: "pdf" };
+    return null;
   }
 
   @Post(":id/messages")
