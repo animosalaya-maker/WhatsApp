@@ -17,6 +17,7 @@ type Profile = { displayName: string; username?: string | null; avatarUrl?: stri
 type Me = { id: string; waslId: string; profile: Profile };
 type PrivacySettings = { lastSeenVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; profileVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; aboutVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; readReceipts: boolean };
 type Attachment = { id: string; originalName: string; mimeType: string; size: number };
+type DeviceSession = { id: string; deviceName?: string | null; deviceType?: string | null; lastSeenAt: string; createdAt: string; expiresAt: string; isCurrent: boolean };
 type Message = { id: string; conversationId?: string; senderId: string; body: string; createdAt: string; attachment?: Attachment; attachments?: Attachment[] };
 type Conversation = {
   id: string; peer?: { waslId: string; profile?: Profile } | null;
@@ -58,6 +59,7 @@ export default function App() {
   const [safetyOpen, setSafetyOpen] = useState(false);
   const [privacy, setPrivacy] = useState<PrivacySettings>({ lastSeenVisibility: "CONTACTS", profileVisibility: "EVERYONE", aboutVisibility: "CONTACTS", readReceipts: true });
   const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
+  const [deviceSessions, setDeviceSessions] = useState<DeviceSession[]>([]);
   const socketRef = useRef<Socket | null>(null);
   const activeIdRef = useRef<string | null>(null);
   const readyRef = useRef(false);
@@ -138,11 +140,12 @@ export default function App() {
 
   async function loadSafety() {
     try {
-      const [settings, blocks] = await Promise.all([
+      const [settings, blocks, sessions] = await Promise.all([
         api<PrivacySettings>("/safety/privacy", token),
-        api<any[]>("/safety/blocks", token)
+        api<any[]>("/safety/blocks", token),
+        api<DeviceSession[]>("/sessions", token)
       ]);
-      setPrivacy(settings); setBlockedUsers(blocks);
+      setPrivacy(settings); setBlockedUsers(blocks); setDeviceSessions(sessions);
     } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل إعدادات الأمان"); }
   }
 
@@ -163,6 +166,13 @@ export default function App() {
         } catch (e) { setError(e instanceof Error ? e.message : "تعذر حظر المستخدم"); }
       } }
     ]);
+  }
+
+  async function revokeDeviceSession(id: string) {
+    try {
+      await api("/sessions/" + id, token, { method: "DELETE" });
+      await loadSafety();
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إنهاء الجلسة"); }
   }
 
   async function reportActiveUser() {
@@ -337,6 +347,11 @@ export default function App() {
                 <Text style={styles.sectionTitle}>النبذة الشخصية: {privacy.aboutVisibility === "EVERYONE" ? "الجميع" : privacy.aboutVisibility === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text>
                 <View style={styles.privacyChoices}>{(["EVERYONE", "CONTACTS", "NOBODY"] as const).map(value => <Pressable key={value} onPress={() => savePrivacy({ aboutVisibility: value })}><Text style={styles.safetyText}>{value === "EVERYONE" ? "الجميع" : value === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text></Pressable>)}</View>
                 <View style={styles.privacySwitch}><Text style={styles.safetyText}>مؤشرات القراءة</Text><Switch value={privacy.readReceipts} onValueChange={value => savePrivacy({ readReceipts: value })} /></View>
+                <Text style={styles.sectionTitle}>الأجهزة والجلسات النشطة</Text>
+                {deviceSessions.map(item => <View key={item.id} style={styles.blockedRow}>
+                  <View style={{ flex: 1 }}><Text style={styles.preview}>{item.deviceName || item.deviceType || "جهاز غير معروف"}{item.isCurrent ? " · هذا الجهاز" : ""}</Text><Text style={styles.tiny}>آخر نشاط: {new Date(item.lastSeenAt).toLocaleString("ar")}</Text></View>
+                  {!item.isCurrent && <Pressable onPress={() => revokeDeviceSession(item.id)}><Text style={styles.logout}>إنهاء</Text></Pressable>}
+                </View>)}
                 <Text style={styles.sectionTitle}>المحظورون</Text>
                 {blockedUsers.map(item => <View key={item.blocked.waslId} style={styles.blockedRow}><Text style={styles.preview}>{item.blocked.profile?.displayName || item.blocked.waslId}</Text><Pressable onPress={async () => { await api("/safety/blocks/" + item.blocked.waslId, token, { method: "DELETE" }); await loadSafety(); }}><Text style={styles.safetyText}>إلغاء الحظر</Text></Pressable></View>)}
                 {!blockedUsers.length && <Text style={styles.preview}>لا يوجد محظورون.</Text>}
