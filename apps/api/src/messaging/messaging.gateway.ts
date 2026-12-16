@@ -1,0 +1,174 @@
+import {
+  ConnectedSocket,
+  MessageBody,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  OnGatewayInit,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
+} from "@nestjs/websockets";
+import { Logger } from "@nestjs/common";
+import { createHash } from "node:crypto";
+import { Server, Socket } from "socket.io";
+import { PrismaService } from "../prisma/prisma.service";
+
+type SocketSession = { id: string; userId: string };
+type AuthenticatedSocket = Socket & { data: { waslSession?: SocketSession } };
+
+@WebSocketGateway({
+  namespace: "/messaging",
+  cors: { origin: true, credentials: true },
+})
+export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
+  @WebSocketServer() server!: Server;
+  private readonly logger = new Logger(MessagingGateway.name);
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  afterInit() {
+    this.logger.log("WASL messaging gateway initialized");
+  }
+
+  async handleConnection(client: AuthenticatedSocket) {
+    try {
+      const token = this.readToken(client);
+      if (!token) throw new Error("Missing session token");
+      const refreshHash = createHash("sha256").update(token).digest("hex");
+      const session = await this.prisma.session.findFirst({
+        where: { refreshHash, status: "ACTIVE", expiresAt: { gt: new Date() } },
+        select: { id: true, userId: true },
+      });
+      if (!session) throw new Error("Invalid or expired session");
+      client.data.waslSession = session;
+      await client.join(this.userRoom(session.userId));
+      await this.prisma.session.update({
+        where: { id: session.id },
+        data: { lastSeenAt: new Date() },
+      });
+      client.emit("messaging:ready", { userId: session.userId });
+    } catch {
+      client.emit("messaging:error", { code: "UNAUTHORIZED", message: "A valid WASL session is required." });
+      client.disconnect(true);
+    }
+  }
+
+  handleDisconnect() {}
+
+  @SubscribeMessage("conversation:join")
+  async joinConversation(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { conversationId?: string },
+  ) {
+    const session = client.data.waslSession;
+    if (!session) return { ok: false, code: "UNAUTHORIZED" };
+    const conversationId = payload?.conversationId?.trim();
+    if (!conversationId) return { ok: false, code: "INVALID_INPUT" };
+    const member = await this.prisma.conversationParticipant.findUnique({
+      where: { conversationId_userId: { conversationId, userId: session.userId } },
+      select: { id: true },
+    });
+    if (!member) return { ok: false, code: "NOT_FOUND" };
+    await client.join(this.conversationRoom(conversationId));
+    return { ok: true, conversationId };
+  }
+
+  @SubscribeMessage("message:send")
+  async sendMessage(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { conversationId?: string; body?: string },
+  ) {
+    const session = client.data.waslSession;
+    if (!session) return { ok: false, code: "UNAUTHORIZED" };
+    const conversationId = payload?.conversationId?.trim();
+    const body = payload?.body?.trim();
+    if (!conversationId || !body || body.length > 10000) return { ok: false, code: "INVALID_INPUT" };
+    const member = await this.prisma.conversationParticipant.findUnique({
+      where: { conversationId_userId: { conversationId, userId: session.userId } },
+      select: { id: true },
+    });
+    if (!member) return { ok: false, code: "NOT_FOUND" };
+
+    const message = await this.prisma.message.create({
+      data: { conversationId, senderId: session.userId, body },
+      select: { id: true, conversationId: true, senderId: true, body: true, createdAt: true },
+    });
+    await this.prisma.conversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
+    });
+    this.server.to(this.conversationRoom(conversationId)).emit("message:new", message);
+    return { ok: true, message };
+  }
+
+  @SubscribeMessage("typing:start")
+  async typingStart(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { conversationId?: string },
+  ) {
+    return this.broadcastTyping(client, payload?.conversationId, true);
+  }
+
+  @SubscribeMessage("typing:stop")
+  async typingStop(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { conversationId?: string },
+  ) {
+    return this.broadcastTyping(client, payload?.conversationId, false);
+  }
+
+  @SubscribeMessage("message:read")
+  async markRead(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { conversationId?: string },
+  ) {
+    const session = client.data.waslSession;
+    const conversationId = payload?.conversationId?.trim();
+    if (!session) return { ok: false, code: "UNAUTHORIZED" };
+    if (!conversationId) return { ok: false, code: "INVALID_INPUT" };
+    const participant = await this.prisma.conversationParticipant.findUnique({
+      where: { conversationId_userId: { conversationId, userId: session.userId } },
+      select: { id: true },
+    });
+    if (!participant) return { ok: false, code: "NOT_FOUND" };
+    const readAt = new Date();
+    await this.prisma.conversationParticipant.update({
+      where: { conversationId_userId: { conversationId, userId: session.userId } },
+      data: { lastReadAt: readAt },
+    });
+    const receipt = { conversationId, userId: session.userId, readAt };
+    this.server.to(this.conversationRoom(conversationId)).emit("message:read_receipt", receipt);
+    return { ok: true, ...receipt };
+  }
+
+  private async broadcastTyping(client: AuthenticatedSocket, rawId: string | undefined, active: boolean) {
+    const session = client.data.waslSession;
+    const conversationId = rawId?.trim();
+    if (!session) return { ok: false, code: "UNAUTHORIZED" };
+    if (!conversationId) return { ok: false, code: "INVALID_INPUT" };
+    const member = await this.prisma.conversationParticipant.findUnique({
+      where: { conversationId_userId: { conversationId, userId: session.userId } },
+      select: { id: true },
+    });
+    if (!member) return { ok: false, code: "NOT_FOUND" };
+    this.server.to(this.conversationRoom(conversationId)).except(client.id).emit(
+      active ? "typing:started" : "typing:stopped",
+      { conversationId, userId: session.userId },
+    );
+    return { ok: true };
+  }
+
+  private readToken(client: Socket): string | undefined {
+    const authToken = client.handshake.auth?.token;
+    if (typeof authToken === "string" && authToken.trim()) return authToken.trim();
+    const header = client.handshake.headers.authorization;
+    if (typeof header === "string") {
+      const [scheme, token] = header.split(" ");
+      if (scheme === "Bearer" && token) return token;
+    }
+    return undefined;
+  }
+
+  private userRoom(userId: string) { return `user:${userId}`; }
+  private conversationRoom(id: string) { return `conversation:${id}`; }
+}
