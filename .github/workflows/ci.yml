@@ -1,0 +1,31 @@
+name: WASL CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://wasl:wasl@localhost:5432/wasl?schema=public
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install workspace dependencies
+        run: npm install
+      - name: Generate Prisma client
+        run: npm run db:generate
+      - name: Build API
+        run: npm run build:api
+      - name: Build Web
+        run: npm run build:web
+      - name: Type-check Mobile
+        run: npm run typecheck:mobile
