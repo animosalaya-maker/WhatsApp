@@ -39,3 +39,18 @@ test("privacy settings are created with defaults and can be updated", async () =
   assert.equal(changed.readReceipts, false);
   assert.equal(update.where.userId, "owner");
 });
+
+
+test("reporting the same user twice within 24 hours is rejected", async () => {
+  const controller = new SafetyController({
+    user: { findUnique: async () => ({ id: "target" }) },
+    userReport: {
+      findFirst: async () => ({ id: "existing-report" }),
+      create: async () => assert.fail("duplicate report must not be created"),
+    },
+  });
+  await assert.rejects(
+    controller.report({ userId: "owner" }, { targetWaslId: "WASL-ABCDEF123456", reason: "SPAM" }),
+    error => error && error.status === 409,
+  );
+});
