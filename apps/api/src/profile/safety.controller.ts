@@ -10,7 +10,24 @@ class BlockUserDto {
   @MaxLength(24)
   targetWaslId!: string;
 }
-class PrivacySettingsDto {\n  @IsOptional() @IsIn(["EVERYONE", "CONTACTS", "NOBODY"]) lastSeenVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";\n  @IsOptional() @IsIn(["EVERYONE", "CONTACTS", "NOBODY"]) profileVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";\n  @IsOptional() @IsIn(["EVERYONE", "CONTACTS", "NOBODY"]) aboutVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";\n  @IsOptional() @IsBoolean() readReceipts?: boolean;\n}\nclass ReportUserDto {
+class PrivacySettingsDto {
+  @IsOptional()
+  @IsIn(["EVERYONE", "CONTACTS", "NOBODY"])
+  lastSeenVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";
+
+  @IsOptional()
+  @IsIn(["EVERYONE", "CONTACTS", "NOBODY"])
+  profileVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";
+
+  @IsOptional()
+  @IsIn(["EVERYONE", "CONTACTS", "NOBODY"])
+  aboutVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";
+
+  @IsOptional()
+  @IsBoolean()
+  readReceipts?: boolean;
+}
+class ReportUserDto {
   @IsString()
   @MaxLength(24)
   targetWaslId!: string;
