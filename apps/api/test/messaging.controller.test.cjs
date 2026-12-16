@@ -56,3 +56,11 @@ test("sending a message to a conversation without membership is rejected", async
   );
   assert.equal(created, false);
 });
+
+test("attachment validation uses file signatures, not client MIME or extension", () => {
+  const controller = new MessagingController({}, {});
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  assert.deepEqual(controller.detectAllowedFile(png), { mimeType: "image/png", extension: "png" });
+  assert.equal(controller.detectAllowedFile(Buffer.from("<script>alert(1)</script>")), null);
+  assert.equal(controller.detectAllowedFile(Buffer.from("not a pdf")), null);
+});
