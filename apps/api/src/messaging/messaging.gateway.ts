@@ -142,9 +142,15 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       where: { conversationId_userId: { conversationId, userId: session.userId } },
       data: { lastReadAt: readAt },
     });
+    const privacy = await this.prisma.userPrivacySettings.findUnique({
+      where: { userId: session.userId },
+      select: { readReceipts: true },
+    });
     const receipt = { conversationId, userId: session.userId, readAt };
-    this.server.to(this.conversationRoom(conversationId)).emit("message:read_receipt", receipt);
-    return { ok: true, ...receipt };
+    if (privacy?.readReceipts !== false) {
+      this.server.to(this.conversationRoom(conversationId)).emit("message:read_receipt", receipt);
+    }
+    return { ok: true, ...receipt, receiptShared: privacy?.readReceipts !== false };
   }
 
   private async broadcastTyping(client: AuthenticatedSocket, rawId: string | undefined, active: boolean) {
