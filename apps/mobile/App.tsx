@@ -93,7 +93,7 @@ export default function App() {
     setHistoryLoading(true);
     try {
       const result = await api<{ items: Message[]; hasMore: boolean }>(
-        `/conversations/${active.id}/messages?before=${encodeURIComponent(oldest.createdAt)}`, token
+        `/conversations/${active.id}/messages?before=${encodeURIComponent(oldest.createdAt)}&beforeId=${encodeURIComponent(oldest.id)}`, token
       );
       setMessages(current => {
         const known = new Set(current.map(message => message.id));
