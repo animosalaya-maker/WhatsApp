@@ -4,6 +4,7 @@ import {
   ScrollView, StatusBar, StyleSheet, Text, TextInput, View
 } from "react-native";
 import * as SecureStore from "expo-secure-store";
+import * as DocumentPicker from "expo-document-picker";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { io, Socket } from "socket.io-client";
 
@@ -12,7 +13,8 @@ const SESSION_KEY = "wasl_session";
 
 type Profile = { displayName: string; username?: string | null; avatarUrl?: string | null; bio?: string | null };
 type Me = { id: string; waslId: string; profile: Profile };
-type Message = { id: string; conversationId?: string; senderId: string; body: string; createdAt: string };
+type Attachment = { id: string; originalName: string; mimeType: string; size: number };
+type Message = { id: string; conversationId?: string; senderId: string; body: string; createdAt: string; attachment?: Attachment; attachments?: Attachment[] };
 type Conversation = {
   id: string; peer?: { waslId: string; profile?: Profile } | null;
   lastMessage?: Message | null;
@@ -188,6 +190,24 @@ export default function App() {
     }
   }
 
+  async function pickAndSendAttachment() {
+    if (!active || busy) return;
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({ type: ["image/jpeg", "image/png", "image/webp", "application/pdf"], copyToCacheDirectory: true, multiple: false });
+      if (picked.canceled || !picked.assets?.[0]) return;
+      const file = picked.assets[0];
+      const form = new FormData();
+      form.append("file", { uri: file.uri, name: file.name, type: file.mimeType || "application/octet-stream" } as any);
+      setBusy(true); setError("");
+      const response = await fetch(`${API}/conversations/${active.id}/attachments`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "تعذر رفع الملف");
+      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
+      await loadConversations();
+    } catch (e) { setError(e instanceof Error ? e.message : "فشل إرفاق الملف"); }
+    finally { setBusy(false); }
+  }
+
   async function logout() {
     socketRef.current?.disconnect();
     try {
@@ -276,7 +296,8 @@ export default function App() {
                 renderItem={({ item }) => (
                   <View style={[styles.messageRow, item.senderId === me.id ? styles.mine : styles.theirs]}>
                     <View style={[styles.bubble, item.senderId === me.id ? styles.mineBubble : styles.theirBubble]}>
-                      <Text style={styles.messageText}>{item.body}</Text>
+                      {item.body !== "[attachment]" && <Text style={styles.messageText}>{item.body}</Text>}
+                      {(item.attachments || (item.attachment ? [item.attachment] : [])).map(file => <Text key={file.id} style={styles.attachmentText}>📎 {file.originalName} · {(file.size / 1024).toFixed(1)} KB</Text>)}
                       <Text style={styles.messageTime}>{new Date(item.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</Text>
                     </View>
                   </View>
@@ -284,6 +305,7 @@ export default function App() {
                 ListEmptyComponent={<Text style={styles.empty}>ابدأ أول محادثة بينكما.</Text>}
               />
               <View style={styles.composer}>
+                <Pressable onPress={pickAndSendAttachment} disabled={busy} style={styles.attachButton}><Text style={styles.sendText}>📎</Text></Pressable>
                 <TextInput value={draft} onChangeText={setDraft} placeholder="اكتب رسالتك..." placeholderTextColor="#71858e" style={[styles.input, styles.flexInput]} multiline />
                 <Pressable onPress={sendMessage} disabled={!draft.trim()} style={styles.sendButton}><Text style={styles.sendText}>إرسال</Text></Pressable>
               </View>
@@ -354,6 +376,8 @@ const styles = StyleSheet.create({
   messageText: { color: "#edf7f8", fontSize: 14, lineHeight: 22, textAlign: "right" },
   messageTime: { color: "#88a7a7", fontSize: 9, marginTop: 5, textAlign: "left" },
   composer: { flexDirection: "row", gap: 9, padding: 12, borderTopWidth: 1, borderTopColor: "#1d2b35" },
+  attachButton: { width: 44, borderWidth: 1, borderColor: "#28515a", borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: "#10252c" },
+  attachmentText: { color: "#8ffff1", fontSize: 12, textAlign: "right", marginVertical: 4 },
   sendButton: { backgroundColor: "#25dfcf", borderRadius: 11, paddingHorizontal: 15, justifyContent: "center" },
   sendText: { color: "#05201f", fontWeight: "800" },
   errorToast: { margin: 10, padding: 10, backgroundColor: "#421f25", borderRadius: 9 },
