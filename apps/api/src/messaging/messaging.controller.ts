@@ -235,11 +235,13 @@ export class MessagingController {
         } : {}),
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 50,
+      take: 51,
       select: { id: true, senderId: true, body: true, createdAt: true, editedAt: true,
         attachments: { select: { id: true, originalName: true, mimeType: true, size: true, createdAt: true } } },
     });
-    return { items: messages.reverse(), hasMore: messages.length === 50 };
+    const hasMore = messages.length > 50;
+    if (hasMore) messages.pop();
+    return { items: messages.reverse(), hasMore };
   }
 
   private async assertMember(conversationId: string, userId: string) {
