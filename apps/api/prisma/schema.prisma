@@ -35,6 +35,7 @@ model User {
   sessions       Session[]
   memberships    ConversationParticipant[]
   sentMessages   Message[]
+  attachments    MessageAttachment[] @relation("AttachmentUploader")
   @@map("users")
 }
 
@@ -108,6 +109,22 @@ model ConversationParticipant {
   @@map("conversation_participants")
 }
 
+model MessageAttachment {
+  id           String   @id @default(cuid())
+  messageId    String   @map("message_id")
+  uploaderId   String   @map("uploader_id")
+  storageKey   String   @unique @map("storage_key")
+  originalName String   @map("original_name")
+  mimeType     String   @map("mime_type")
+  size         Int
+  sha256       String
+  createdAt    DateTime @default(now()) @map("created_at")
+  message      Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  uploader     User     @relation("AttachmentUploader", fields: [uploaderId], references: [id], onDelete: Cascade)
+  @@index([uploaderId, createdAt])
+  @@map("message_attachments")
+}
+
 model Message {
   id             String       @id @default(cuid())
   conversationId String       @map("conversation_id")
@@ -118,6 +135,7 @@ model Message {
   deletedAt      DateTime?    @map("deleted_at")
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  attachments    MessageAttachment[]
   @@index([conversationId, createdAt])
   @@index([senderId])
   @@map("messages")
