@@ -21,14 +21,13 @@ enum SessionStatus {
 }
 
 model User {
-  id          String    @id @default(cuid())
-  waslId      String    @unique @map("wasl_id")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
-  profile     Profile?
-  accounts    Account[]
-  sessions    Session[]
-
+  id        String    @id @default(cuid())
+  waslId    String    @unique @map("wasl_id")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  profile   Profile?
+  accounts  Account[]
+  sessions  Session[]
   @@map("users")
 }
 
@@ -43,7 +42,6 @@ model Profile {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
-
   @@map("profiles")
 }
 
@@ -52,28 +50,27 @@ model Account {
   userId            String          @map("user_id")
   provider          AccountProvider
   providerAccountId String          @map("provider_account_id")
+  passwordHash      String?         @map("password_hash")
   verifiedAt        DateTime?       @map("verified_at")
   user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt         DateTime        @default(now()) @map("created_at")
-
   @@unique([provider, providerAccountId])
   @@index([userId])
   @@map("accounts")
 }
 
 model Session {
-  id           String        @id @default(cuid())
-  userId       String        @map("user_id")
-  deviceName   String?       @map("device_name")
-  deviceType   String?       @map("device_type")
-  refreshHash  String        @map("refresh_hash")
-  status       SessionStatus @default(ACTIVE)
-  lastSeenAt   DateTime      @default(now()) @map("last_seen_at")
-  expiresAt    DateTime      @map("expires_at")
-  revokedAt    DateTime?     @map("revoked_at")
-  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt    DateTime      @default(now()) @map("created_at")
-
+  id          String        @id @default(cuid())
+  userId      String        @map("user_id")
+  deviceName  String?       @map("device_name")
+  deviceType  String?       @map("device_type")
+  refreshHash String        @map("refresh_hash")
+  status      SessionStatus @default(ACTIVE)
+  lastSeenAt  DateTime      @default(now()) @map("last_seen_at")
+  expiresAt   DateTime      @map("expires_at")
+  revokedAt   DateTime?     @map("revoked_at")
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime      @default(now()) @map("created_at")
   @@index([userId, status])
   @@map("sessions")
 }
