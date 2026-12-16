@@ -171,7 +171,7 @@ export default function Home() {
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || "تعذر رفع الملف");
-      setMessages(current => current.some(m => m.id === result.message.id) ? current : [...current, result.message]);
+      setMessages(current => current.some(m => m.id === result.message.id) ? current : [...current, { ...result.message, attachment: result.attachment }]);
       await loadConversations();
     } catch (e) { setError(e instanceof Error ? e.message : "فشل رفع الملف"); }
     finally { setBusy(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
