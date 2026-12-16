@@ -24,6 +24,8 @@ jobs:
         run: npm run db:generate
       - name: Build API
         run: npm run build:api
+      - name: Test API authentication
+        run: npm --workspace @wasl/api test
       - name: Build Web
         run: npm run build:web
       - name: Type-check Mobile
