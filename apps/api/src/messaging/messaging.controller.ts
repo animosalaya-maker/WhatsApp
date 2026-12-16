@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, Patch, Post, Query, UseGuards, ForbiddenException, UploadedFile, UseInterceptors, BadRequestException, StreamableFile } from "@nestjs/common";
+import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query, UseGuards, ForbiddenException, UploadedFile, UseInterceptors, BadRequestException, StreamableFile } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { createReadStream } from "node:fs";
 import { mkdir, writeFile, unlink } from "node:fs/promises";
@@ -177,7 +177,7 @@ export class MessagingController {
     return message;
   }
 
-  @Post(":id/messages/:messageId/delete")
+  @Delete(":id/messages/:messageId")
   async deleteMessage(
     @CurrentSession() session: WaslSession,
     @Param("id") conversationId: string,
