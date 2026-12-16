@@ -5,6 +5,8 @@ import {
 } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { io, Socket } from "socket.io-client";
 
@@ -190,6 +192,23 @@ export default function App() {
     }
   }
 
+  async function downloadAttachment(file: Attachment) {
+    if (!active) return;
+    try {
+      setBusy(true); setError("");
+      const target = `${FileSystem.cacheDirectory || ""}${file.originalName.replace(/[\\\\/\\\\\\0-\\\\x1f]/g, "_") || "wasl-file"}`;
+      const result = await FileSystem.downloadAsync(
+        `${API}/conversations/${active.id}/attachments/${file.id}`,
+        target,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (result.status < 200 || result.status >= 300) throw new Error("تعذر تنزيل المرفق");
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(result.uri, { mimeType: file.mimeType, dialogTitle: file.originalName });
+      else setError("تم تنزيل الملف، لكن المشاركة غير متاحة على هذا الجهاز.");
+    } catch (e) { setError(e instanceof Error ? e.message : "فشل تنزيل الملف"); }
+    finally { setBusy(false); }
+  }
+
   async function pickAndSendAttachment() {
     if (!active || busy) return;
     try {
@@ -297,7 +316,7 @@ export default function App() {
                   <View style={[styles.messageRow, item.senderId === me.id ? styles.mine : styles.theirs]}>
                     <View style={[styles.bubble, item.senderId === me.id ? styles.mineBubble : styles.theirBubble]}>
                       {item.body !== "[attachment]" && <Text style={styles.messageText}>{item.body}</Text>}
-                      {(item.attachments || (item.attachment ? [item.attachment] : [])).map(file => <Text key={file.id} style={styles.attachmentText}>📎 {file.originalName} · {(file.size / 1024).toFixed(1)} KB</Text>)}
+                      {(item.attachments || (item.attachment ? [item.attachment] : [])).map(file => <Pressable key={file.id} disabled={busy} onPress={() => downloadAttachment(file)}><Text style={styles.attachmentText}>📎 {file.originalName} · {(file.size / 1024).toFixed(1)} KB · تنزيل</Text></Pressable>)}
                       <Text style={styles.messageTime}>{new Date(item.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</Text>
                     </View>
                   </View>
