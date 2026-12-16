@@ -60,6 +60,10 @@ export default function App() {
   const [privacy, setPrivacy] = useState<PrivacySettings>({ lastSeenVisibility: "CONTACTS", profileVisibility: "EVERYONE", aboutVisibility: "CONTACTS", readReceipts: true });
   const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
   const [deviceSessions, setDeviceSessions] = useState<DeviceSession[]>([]);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [profileUsername, setProfileUsername] = useState("");
+  const [profileBio, setProfileBio] = useState("");
   const socketRef = useRef<Socket | null>(null);
   const activeIdRef = useRef<string | null>(null);
   const readyRef = useRef(false);
@@ -152,6 +156,16 @@ export default function App() {
   async function savePrivacy(patch: Partial<PrivacySettings>) {
     try { setPrivacy(await api<PrivacySettings>("/safety/privacy", token, { method: "PATCH", body: JSON.stringify(patch) })); }
     catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الخصوصية"); }
+  }
+
+  async function saveProfile() {
+    setBusy(true); setError("");
+    try {
+      const profile = await api<Profile>("/me/profile", token, { method: "PATCH", body: JSON.stringify({ displayName: profileName.trim(), username: profileUsername.trim() || undefined, bio: profileBio }) });
+      setMe(current => current ? { ...current, profile } : current);
+      setProfileOpen(false);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الملف الشخصي"); }
+    finally { setBusy(false); }
   }
 
   async function blockActiveUser() {
@@ -334,6 +348,21 @@ export default function App() {
                 <Text style={styles.mutedSmall}>معرّف WASL الخاص بك</Text>
                 <Text selectable style={styles.waslId}>{me.waslId}</Text>
               </View>
+              <Pressable style={styles.safetyToggle} onPress={() => {
+                setProfileName(me.profile?.displayName || "");
+                setProfileUsername(me.profile?.username || "");
+                setProfileBio(me.profile?.bio || "");
+                setProfileOpen(value => !value);
+              }}><Text style={styles.safetyText}>{profileOpen ? "إغلاق تعديل الملف الشخصي" : "تعديل الملف الشخصي"}</Text></Pressable>
+              {profileOpen && <View style={styles.safetyPanel}>
+                <Text style={styles.sectionTitle}>الاسم الظاهر</Text>
+                <TextInput value={profileName} onChangeText={setProfileName} maxLength={60} placeholder="اسمك" placeholderTextColor="#71858e" style={styles.input} />
+                <Text style={styles.sectionTitle}>اسم المستخدم</Text>
+                <TextInput value={profileUsername} onChangeText={setProfileUsername} autoCapitalize="none" maxLength={24} placeholder="username (3-24)" placeholderTextColor="#71858e" style={styles.input} />
+                <Text style={styles.sectionTitle}>النبذة</Text>
+                <TextInput value={profileBio} onChangeText={setProfileBio} maxLength={160} multiline placeholder="اكتب نبذة قصيرة عنك" placeholderTextColor="#71858e" style={styles.input} />
+                <Pressable disabled={busy || profileName.trim().length < 2} onPress={saveProfile} style={styles.primary}><Text style={styles.primaryText}>{busy ? "جارٍ الحفظ..." : "حفظ التعديلات"}</Text></Pressable>
+              </View>}
               <View style={styles.newChat}>
                 <TextInput value={targetId} onChangeText={setTargetId} placeholder="أدخل WASL ID لبدء محادثة" placeholderTextColor="#71858e" autoCapitalize="characters" style={[styles.input, styles.flexInput]} />
                 <Pressable onPress={startConversation} disabled={busy} style={styles.addButton}><Text style={styles.addText}>+</Text></Pressable>
