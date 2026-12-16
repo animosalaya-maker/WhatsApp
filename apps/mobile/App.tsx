@@ -190,8 +190,7 @@ export default function App() {
 
   async function logout() {
     socketRef.current?.disconnect();
-    try { await api<void>("/sessions/current", token, { method: "DELETE" }); } catch { /* local logout must still complete */ }
-    await SecureStore.deleteItemAsync(SESSION_KEY);
+    await AsyncStorage.removeItem(SESSION_KEY);
     setToken(""); setMe(null); setActive(null); setMessages([]); setConversations([]);
   }
 

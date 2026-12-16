@@ -18,7 +18,10 @@ type AuthenticatedSocket = Socket & { data: { waslSession?: SocketSession } };
 
 @WebSocketGateway({
   namespace: "/messaging",
-  cors: { origin: true, credentials: true },
+  cors: {
+    origin: (process.env.CORS_ORIGINS || "").split(",").map(value => value.trim()).filter(Boolean),
+    credentials: true,
+  },
 })
 export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer() server!: Server;
@@ -60,7 +63,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: { conversationId?: string },
   ) {
-    const session = client.data.waslSession;
+    const session = await this.getActiveSession(client);
     if (!session) return { ok: false, code: "UNAUTHORIZED" };
     const conversationId = payload?.conversationId?.trim();
     if (!conversationId) return { ok: false, code: "INVALID_INPUT" };
@@ -78,7 +81,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: { conversationId?: string; body?: string },
   ) {
-    const session = client.data.waslSession;
+    const session = await this.getActiveSession(client);
     if (!session) return { ok: false, code: "UNAUTHORIZED" };
     const conversationId = payload?.conversationId?.trim();
     const body = payload?.body?.trim();
@@ -122,7 +125,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     @ConnectedSocket() client: AuthenticatedSocket,
     @MessageBody() payload: { conversationId?: string },
   ) {
-    const session = client.data.waslSession;
+    const session = await this.getActiveSession(client);
     const conversationId = payload?.conversationId?.trim();
     if (!session) return { ok: false, code: "UNAUTHORIZED" };
     if (!conversationId) return { ok: false, code: "INVALID_INPUT" };
@@ -156,6 +159,17 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
       { conversationId, userId: session.userId },
     );
     return { ok: true };
+  }
+
+  private async getActiveSession(client: AuthenticatedSocket): Promise<SocketSession | null> {
+    const session = client.data.waslSession;
+    if (!session) return null;
+    const active = await this.prisma.session.findFirst({
+      where: { id: session.id, userId: session.userId, status: "ACTIVE", expiresAt: { gt: new Date() } },
+      select: { id: true, userId: true },
+    });
+    if (!active) client.disconnect(true);
+    return active;
   }
 
   private readToken(client: Socket): string | undefined {
