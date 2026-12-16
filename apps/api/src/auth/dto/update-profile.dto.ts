@@ -1,0 +1,29 @@
+import { IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
+
+export class UpdateProfileDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(60)
+  displayName?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-zA-Z0-9_]{3,24}$/)
+  username?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  bio?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  avatarUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  coverUrl?: string;
+}
