@@ -45,8 +45,16 @@ export class MessagingController {
 
   @Get()
   async list(@CurrentSession() session: WaslSession) {
+    const blocks = await this.prisma.userBlock.findMany({
+      where: { OR: [{ blockerId: session.userId }, { blockedId: session.userId }] },
+      select: { blockerId: true, blockedId: true },
+    });
+    const blockedIds = blocks.map(block => block.blockerId === session.userId ? block.blockedId : block.blockerId);
     const rows = await this.prisma.conversation.findMany({
-      where: { participants: { some: { userId: session.userId } } },
+      where: {
+        participants: { some: { userId: session.userId } },
+        ...(blockedIds.length ? { NOT: { participants: { some: { userId: { in: blockedIds } } } } } : {}),
+      },
       orderBy: { updatedAt: "desc" },
       include: {
         participants: {
