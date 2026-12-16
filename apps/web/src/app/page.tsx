@@ -30,6 +30,7 @@ export default function Home() {
   const [typing, setTyping] = useState(false);
   const socketRef = useRef<Socket | null>(null);
   const socketReadyRef = useRef(false);
+  const activeConversationIdRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const request = useCallback(async (path: string, init: RequestInit = {}, auth = token) => {
@@ -82,7 +83,10 @@ export default function Home() {
     socket.on("connect", () => setSocketState("متصل"));
     socket.on("messaging:ready", () => {
       socketReadyRef.current = true;
-      if (active?.id) socket.emit("conversation:join", { conversationId: active.id });
+      if (activeConversationIdRef.current) {
+        socket.emit("conversation:join", { conversationId: activeConversationIdRef.current });
+        socket.emit("message:read", { conversationId: activeConversationIdRef.current });
+      }
     });
     socket.on("disconnect", () => { socketReadyRef.current = false; setSocketState("غير متصل"); });
     socket.on("messaging:error", (payload) => setError(payload?.message || "مشكلة بالاتصال"));
@@ -96,6 +100,7 @@ export default function Home() {
   }, [token, loadConversations]);
 
   useEffect(() => {
+    activeConversationIdRef.current = active?.id ?? null;
     if (active?.id && socketReadyRef.current) {
       socketRef.current?.emit("conversation:join", { conversationId: active.id });
       socketRef.current?.emit("message:read", { conversationId: active.id });
