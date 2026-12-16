@@ -202,7 +202,7 @@ export default function App() {
       const response = await fetch(`${API}/conversations/${active.id}/attachments`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || "تعذر رفع الملف");
-      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
+      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, { ...result.message, attachment: result.attachment }]);
       await loadConversations();
     } catch (e) { setError(e instanceof Error ? e.message : "فشل إرفاق الملف"); }
     finally { setBusy(false); }
