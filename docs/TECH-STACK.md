@@ -2,10 +2,10 @@
 
 ## Approved architecture
 - API: NestJS on Node.js
-- Web client: Next.js (next implementation step)
-- Mobile clients: React Native + Expo (next implementation step)
+- Web client: Next.js
+- Mobile clients: React Native + Expo
 - Database: PostgreSQL with Prisma
-- Realtime/cache: Redis and WebSocket (next implementation step)
+- Realtime/cache: Redis for infrastructure and Socket.IO WebSocket gateway
 - Calls: WebRTC with self-hosted STUN/TURN (later phase)
 - Deployment: existing Hetzner server managed with Coolify
 
@@ -15,4 +15,4 @@ The core product must run on infrastructure controlled by the project. Do not ma
 Hetzner infrastructure itself may incur the user's existing hosting cost. This repository does not assume a new server purchase.
 
 ## Current foundation
-The API health endpoint is GET /api/health. PostgreSQL and Redis are provided locally by docker-compose for development. Production deployment manifests and secrets must be configured on the existing Hetzner/Coolify environment; never commit secrets.
+The API health endpoint is GET /api/health. PostgreSQL and Redis are provided locally by docker-compose for development. HTTP messaging, authenticated Socket.IO messaging, session management, and authenticated local-filesystem attachments are implemented. Production deployment and secrets must be configured on the existing Hetzner/Coolify environment; never commit secrets. Socket.IO multi-instance Redis adapter, WebRTC calling and end-to-end encryption are not implemented yet.
