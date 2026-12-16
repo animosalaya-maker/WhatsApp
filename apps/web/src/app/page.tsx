@@ -1,0 +1,203 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { io, Socket } from "socket.io-client";
+
+type Profile = { displayName: string; username?: string | null; avatarUrl?: string | null };
+type Message = { id: string; senderId: string; body: string; createdAt: string };
+type Conversation = {
+  id: string; type: string; updatedAt: string; peer?: { waslId: string; profile?: Profile | null } | null;
+  lastMessage?: Message | null;
+};
+type Me = { id: string; waslId: string; profile?: Profile | null };
+const API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/$/, "");
+
+export default function Home() {
+  const [token, setToken] = useState("");
+  const [me, setMe] = useState<Me | null>(null);
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [active, setActive] = useState<Conversation | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [draft, setDraft] = useState("");
+  const [targetId, setTargetId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [socketState, setSocketState] = useState("غير متصل");
+  const [typing, setTyping] = useState(false);
+  const socketRef = useRef<Socket | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const request = useCallback(async (path: string, init: RequestInit = {}, auth = token) => {
+    const response = await fetch(`${API}/api${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...(auth ? { Authorization: `Bearer ${auth}` } : {}), ...init.headers }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || "تعذر إكمال الطلب");
+    return data;
+  }, [token]);
+
+  const loadConversations = useCallback(async () => {
+    const rows = await request("/conversations");
+    setConversations(rows);
+  }, [request]);
+
+  const loadHistory = useCallback(async (conversation: Conversation) => {
+    const result = await request(`/conversations/${conversation.id}/messages`);
+    setMessages(result.items || []);
+  }, [request]);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("wasl_session");
+    if (saved) setToken(saved);
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const profile = await request("/me");
+        if (cancelled) return;
+        setMe(profile);
+        await loadConversations();
+      } catch (e) {
+        window.localStorage.removeItem("wasl_session");
+        setToken("");
+        setError(e instanceof Error ? e.message : "انتهت الجلسة");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [token, request, loadConversations]);
+
+  useEffect(() => {
+    if (!token) return;
+    const socket = io(`${API}/messaging`, { auth: { token }, transports: ["websocket", "polling"] });
+    socketRef.current = socket;
+    socket.on("connect", () => setSocketState("متصل"));
+    socket.on("disconnect", () => setSocketState("غير متصل"));
+    socket.on("messaging:error", (payload) => setError(payload?.message || "مشكلة بالاتصال"));
+    socket.on("message:new", (message: Message & { conversationId: string }) => {
+      if (active?.id === message.conversationId) setMessages((current) => current.some(m => m.id === message.id) ? current : [...current, message]);
+      loadConversations().catch(() => undefined);
+    });
+    socket.on("typing:started", (payload) => { if (payload.conversationId === active?.id) setTyping(true); });
+    socket.on("typing:stopped", (payload) => { if (payload.conversationId === active?.id) setTyping(false); });
+    return () => { socket.disconnect(); socketRef.current = null; };
+  }, [token, active?.id, loadConversations]);
+
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+
+  const activeTitle = useMemo(() => active?.peer?.profile?.displayName || active?.peer?.waslId || "المحادثة", [active]);
+
+  async function authenticate(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      const data = await request(mode === "register" ? "/auth/register" : "/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password, ...(mode === "register" ? { displayName } : {}), deviceName: "WASL Web", deviceType: "WEB" })
+      }, "");
+      window.localStorage.setItem("wasl_session", data.session.token);
+      setToken(data.session.token);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تسجيل الدخول"); }
+    finally { setBusy(false); }
+  }
+
+  async function openConversation(conversation: Conversation) {
+    setActive(conversation); setTyping(false);
+    try {
+      await loadHistory(conversation);
+      socketRef.current?.emit("conversation:join", { conversationId: conversation.id });
+      socketRef.current?.emit("message:read", { conversationId: conversation.id });
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل المحادثة"); }
+  }
+
+  async function startDirect(event: FormEvent) {
+    event.preventDefault(); setError("");
+    try {
+      const conversation = await request("/conversations/direct", { method: "POST", body: JSON.stringify({ targetWaslId: targetId.trim() }) });
+      setTargetId(""); await loadConversations(); await openConversation(conversation);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر بدء المحادثة"); }
+  }
+
+  async function sendMessage(event: FormEvent) {
+    event.preventDefault();
+    if (!active || !draft.trim()) return;
+    const body = draft.trim(); setDraft("");
+    try {
+      const result = await request(`/conversations/${active.id}/messages`, { method: "POST", body: JSON.stringify({ body }) });
+      setMessages(current => [...current, result]);
+      await loadConversations();
+    } catch (e) { setDraft(body); setError(e instanceof Error ? e.message : "فشل إرسال الرسالة"); }
+  }
+
+  function logout() {
+    socketRef.current?.disconnect();
+    window.localStorage.removeItem("wasl_session");
+    setToken(""); setMe(null); setActive(null); setMessages([]); setConversations([]);
+  }
+
+  if (!token || !me) return (
+    <main className="auth-shell">
+      <section className="auth-card">
+        <div className="brand-mark">W</div>
+        <div className="brand-name">WASL<span>.</span></div>
+        <p className="muted">مساحتك الخاصة للتواصل</p>
+        <div className="auth-tabs">
+          <button className={mode === "login" ? "selected" : ""} onClick={() => setMode("login")}>تسجيل الدخول</button>
+          <button className={mode === "register" ? "selected" : ""} onClick={() => setMode("register")}>إنشاء حساب</button>
+        </div>
+        <form onSubmit={authenticate} className="auth-form">
+          {mode === "register" && <label>الاسم الظاهر<input value={displayName} onChange={e => setDisplayName(e.target.value)} required placeholder="كيف سيظهر اسمك؟" /></label>}
+          <label>البريد الإلكتروني<input type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="name@example.com" /></label>
+          <label>كلمة المرور<input type="password" value={password} onChange={e => setPassword(e.target.value)} required minLength={8} placeholder="8 أحرف على الأقل" /></label>
+          {error && <p className="error">{error}</p>}
+          <button className="primary wide" disabled={busy}>{busy ? "لحظة..." : mode === "login" ? "دخول إلى WASL" : "إنشاء حساب WASL"}</button>
+        </form>
+        <p className="tiny muted">حسابك وجلساتك تُدار عبر خادم WASL.</p>
+      </section>
+    </main>
+  );
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand-inline"><div className="brand-mini">W</div><strong>WASL<span>.</span></strong></div>
+        <div className="top-actions"><span className="connection"><i className={socketState === "متصل" ? "online" : ""} />{socketState}</span><span className="user-label">{me.profile?.displayName || me.waslId}</span><button className="ghost" onClick={logout}>خروج</button></div>
+      </header>
+      <section className="workspace">
+        <aside className="sidebar">
+          <div className="side-heading"><div><span className="eyebrow">مساحتك</span><h1>المحادثات</h1></div><div className="avatar">{(me.profile?.displayName || "W").slice(0,1)}</div></div>
+          <div className="id-card"><span>معرّف WASL الخاص بك</span><strong>{me.waslId}</strong><button onClick={() => navigator.clipboard?.writeText(me.waslId)}>نسخ المعرّف</button></div>
+          <form className="new-chat" onSubmit={startDirect}><input value={targetId} onChange={e => setTargetId(e.target.value)} placeholder="أدخل WASL ID لبدء محادثة" /><button aria-label="بدء محادثة">+</button></form>
+          <div className="conversation-list">
+            {conversations.map(c => <button key={c.id} className={active?.id === c.id ? "conversation active" : "conversation"} onClick={() => openConversation(c)}>
+              <div className="avatar">{(c.peer?.profile?.displayName || c.peer?.waslId || "?").slice(0,1)}</div>
+              <div className="conversation-copy"><strong>{c.peer?.profile?.displayName || c.peer?.waslId || "محادثة"}</strong><span>{c.lastMessage?.body || "ابدأ المحادثة الآن"}</span></div>
+              <small>{c.lastMessage ? new Date(c.lastMessage.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" }) : ""}</small>
+            </button>)}
+            {!conversations.length && <div className="empty-list">لا توجد محادثات بعد.<br/>ابدأ محادثة باستخدام WASL ID.</div>}
+          </div>
+          <div className="sidebar-footer">WASL · تواصل بلا حدود</div>
+        </aside>
+        <section className="chat-panel">
+          {active ? <>
+            <div className="chat-header"><div className="avatar">{(activeTitle || "W").slice(0,1)}</div><div><strong>{activeTitle}</strong><span>{active.peer?.waslId || "محادثة خاصة"}</span></div><span className="secure-label">● اتصال WASL</span></div>
+            <div className="messages">
+              <div className="date-chip">بداية المحادثة</div>
+              {messages.map(m => <div key={m.id} className={m.senderId === me.id ? "message-row mine" : "message-row"}><div className="bubble">{m.body}<time>{new Date(m.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</time></div></div>)}
+              {typing && <div className="typing">يكتب الآن...</div>}
+              <div ref={bottomRef} />
+            </div>
+            <form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e => setDraft(e.target.value)} onFocus={() => socketRef.current?.emit("typing:start", { conversationId: active.id })} onBlur={() => socketRef.current?.emit("typing:stop", { conversationId: active.id })} placeholder="اكتب رسالتك هنا..." /><button className="send-button" disabled={!draft.trim()}>إرسال <span>➤</span></button></form>
+          </> : <div className="welcome"><div className="welcome-orb">W</div><h2>أهلاً بك في WASL</h2><p>اختر محادثة من القائمة أو ابدأ محادثة جديدة باستخدام WASL ID.</p><span>مساحتك الخاصة، أينما كنت.</span></div>}
+          {error && <button className="toast" onClick={() => setError("")}>{error} ×</button>}
+        </section>
+      </section>
+    </main>
+  );
+}
