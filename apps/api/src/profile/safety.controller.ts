@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, NotFoundException, Param, Post, UseGuards, BadRequestException, ConflictException, Patch } from "@nestjs/common";
 import { IsBoolean, IsIn, IsOptional, IsString, MaxLength } from "class-validator";
 import { Prisma } from "@prisma/client";
+import { Throttle } from "@nestjs/throttler";
 import { PrismaService } from "../prisma/prisma.service";
 import { SessionAuthGuard } from "../auth/session-auth.guard";
 import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
@@ -74,6 +75,7 @@ export class SafetyController {
   }
 
   @Post("blocks")
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   async block(@CurrentSession() session: WaslSession, @Body() dto: BlockUserDto) {
     const target = await this.prisma.user.findUnique({ where: { waslId: dto.targetWaslId }, select: { id: true, waslId: true } });
     if (!target) throw new NotFoundException("User not found.");
@@ -97,10 +99,16 @@ export class SafetyController {
   }
 
   @Post("reports")
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
   async report(@CurrentSession() session: WaslSession, @Body() dto: ReportUserDto) {
     const target = await this.prisma.user.findUnique({ where: { waslId: dto.targetWaslId }, select: { id: true } });
     if (!target) throw new NotFoundException("User not found.");
     if (target.id === session.userId) throw new BadRequestException("You cannot report yourself.");
+    const recentReport = await this.prisma.userReport.findFirst({
+      where: { reporterId: session.userId, reportedId: target.id, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+      select: { id: true },
+    });
+    if (recentReport) throw new ConflictException("You have already reported this user recently.");
     const report = await this.prisma.userReport.create({
       data: { reporterId: session.userId, reportedId: target.id, reason: dto.reason, details: dto.details?.trim() || null },
       select: { id: true, reason: true, status: true, createdAt: true },
