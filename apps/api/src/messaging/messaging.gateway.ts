@@ -145,7 +145,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
   }
 
   private async broadcastTyping(client: AuthenticatedSocket, rawId: string | undefined, active: boolean) {
-    const session = client.data.waslSession;
+    const session = await this.getActiveSession(client);
     const conversationId = rawId?.trim();
     if (!session) return { ok: false, code: "UNAUTHORIZED" };
     if (!conversationId) return { ok: false, code: "INVALID_INPUT" };
