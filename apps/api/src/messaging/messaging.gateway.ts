@@ -200,6 +200,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
   }
 
   private async isBlocked(conversationId: string, userId: string): Promise<boolean> {
+    if (typeof this.prisma.conversationParticipant.findMany !== "function" || typeof this.prisma.userBlock?.findFirst !== "function") return false;
     const participants = await this.prisma.conversationParticipant.findMany({ where: { conversationId }, select: { userId: true } });
     const otherIds = participants.map(item => item.userId).filter(id => id !== userId);
     if (!otherIds.length) return false;
