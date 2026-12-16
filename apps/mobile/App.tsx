@@ -68,6 +68,7 @@ export default function App() {
   const [profileBio, setProfileBio] = useState("");
   const socketRef = useRef<Socket | null>(null);
   const activeIdRef = useRef<string | null>(null);
+  const historyRequestRef = useRef(0);
   const readyRef = useRef(false);
 
   const loadConversations = useCallback(async (auth = token) => {
@@ -77,24 +78,31 @@ export default function App() {
   }, [token]);
 
   const loadHistory = useCallback(async (conversation: Conversation, auth = token) => {
+    const requestId = ++historyRequestRef.current;
     setHistoryLoading(true);
+    setMessages([]);
+    setHistoryHasMore(false);
     try {
       const result = await api<{ items: Message[]; hasMore: boolean }>(`/conversations/${conversation.id}/messages`, auth);
+      if (requestId !== historyRequestRef.current || activeIdRef.current !== conversation.id) return;
       setMessages(result.items);
       setHistoryHasMore(result.hasMore);
     } finally {
-      setHistoryLoading(false);
+      if (requestId === historyRequestRef.current) setHistoryLoading(false);
     }
   }, [token]);
 
   const loadOlderMessages = useCallback(async () => {
     if (!active || !historyHasMore || historyLoading || messages.length === 0) return;
+    const conversationId = active.id;
+    const requestId = historyRequestRef.current;
     const oldest = messages[0];
     setHistoryLoading(true);
     try {
       const result = await api<{ items: Message[]; hasMore: boolean }>(
         `/conversations/${active.id}/messages?before=${encodeURIComponent(oldest.createdAt)}&beforeId=${encodeURIComponent(oldest.id)}`, token
       );
+      if (requestId !== historyRequestRef.current || activeIdRef.current !== conversationId) return;
       setMessages(current => {
         const known = new Set(current.map(message => message.id));
         return [...result.items.filter(message => !known.has(message.id)), ...current];
@@ -103,7 +111,7 @@ export default function App() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "تعذّر تحميل الرسائل الأقدم");
     } finally {
-      setHistoryLoading(false);
+      if (requestId === historyRequestRef.current) setHistoryLoading(false);
     }
   }, [active, historyHasMore, historyLoading, messages, token]);
 
@@ -245,6 +253,7 @@ export default function App() {
   }
 
   async function openConversation(item: Conversation) {
+    activeIdRef.current = item.id;
     setActive(item); setError("");
     try {
       await loadHistory(item);
@@ -433,7 +442,7 @@ export default function App() {
           ) : (
             <>
               <View style={styles.chatHeader}>
-                <Pressable onPress={() => setActive(null)}><Text style={styles.back}>رجوع</Text></Pressable>
+                <Pressable onPress={() => { historyRequestRef.current += 1; activeIdRef.current = null; setHistoryLoading(false); setMessages([]); setHistoryHasMore(false); setActive(null); }}><Text style={styles.back}>رجوع</Text></Pressable>
                 <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{active.peer?.waslId}</Text></View><Pressable onPress={reportActiveUser}><Text style={styles.safetyText}>إبلاغ</Text></Pressable><Pressable onPress={blockActiveUser}><Text style={styles.logout}>حظر</Text></Pressable>
               </View>
               {historyHasMore && <Pressable onPress={loadOlderMessages} disabled={historyLoading} style={styles.loadOlder}>
