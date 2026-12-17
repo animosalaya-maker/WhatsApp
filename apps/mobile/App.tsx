@@ -53,6 +53,7 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [active, setActive] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [readAtByConversation, setReadAtByConversation] = useState<Record<string, string>>({});
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -139,7 +140,7 @@ export default function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [token, loadConversations]);
+  }, [token, loadConversations, me?.id]);
 
   useEffect(() => {
     if (!token) return;
@@ -160,8 +161,21 @@ export default function App() {
     socket.on("message:new", (message: Message) => {
       if (activeIdRef.current === message.conversationId) {
         setMessages(current => current.some(item => item.id === message.id) ? current : [...current, message]);
+        if (message.senderId !== me?.id) {
+          socket.emit("message:read", { conversationId: message.conversationId });
+        }
       }
       loadConversations().catch(() => undefined);
+    });
+    socket.on("message:read_receipt", (receipt: { conversationId: string; userId: string; readAt: string }) => {
+      if (receipt.userId !== me?.id) {
+        setReadAtByConversation(current => ({
+          ...current,
+          [receipt.conversationId]: !current[receipt.conversationId] || current[receipt.conversationId] < receipt.readAt
+            ? receipt.readAt
+            : current[receipt.conversationId]
+        }));
+      }
     });
     return () => {
       readyRef.current = false;
@@ -458,7 +472,7 @@ export default function App() {
                     <View style={[styles.bubble, item.senderId === me.id ? styles.mineBubble : styles.theirBubble]}>
                       {item.body !== "[attachment]" && <Text style={styles.messageText}>{item.body}</Text>}
                       {(item.attachments || (item.attachment ? [item.attachment] : [])).map(file => <Pressable key={file.id} disabled={busy} onPress={() => downloadAttachment(file)}><Text style={styles.attachmentText}>📎 {file.originalName} · {(file.size / 1024).toFixed(1)} KB · تنزيل</Text></Pressable>)}
-                      <Text style={styles.messageTime}>{new Date(item.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</Text>
+                      <Text style={styles.messageTime}>{new Date(item.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}{item.senderId === me.id && readAtByConversation[active.id] && new Date(readAtByConversation[active.id]).getTime() >= new Date(item.createdAt).getTime() ? " · تمت القراءة" : ""}</Text>
                     </View>
                   </View>
                 )}
