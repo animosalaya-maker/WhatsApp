@@ -63,3 +63,38 @@ test("read receipts are not broadcast when the user disables them", async () => 
   assert.equal(result.receiptShared, false);
   assert.deepEqual(events, []);
 });
+
+
+test("read receipts are broadcast to the conversation when the user allows them", async () => {
+  const events = [];
+  const gateway = new MessagingGateway({
+    session: { findFirst: async () => ({ id: "session_1", userId: "user_1" }) },
+    conversationParticipant: {
+      findUnique: async () => ({ id: "member_1" }),
+      findMany: async () => [{ userId: "user_1" }, { userId: "user_2" }],
+      update: async ({ data }) => { assert.ok(data.lastReadAt instanceof Date); },
+    },
+    userBlock: { findFirst: async () => null },
+    userPrivacySettings: { findUnique: async () => ({ readReceipts: true }) },
+  });
+  gateway.server = { to: (room) => ({ emit: (event, payload) => events.push({ room, event, payload }) }) };
+  const result = await gateway.markRead(socket(), { conversationId: "conversation_1" });
+  assert.equal(result.ok, true);
+  assert.equal(result.receiptShared, true);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].room, "conversation:conversation_1");
+  assert.equal(events[0].event, "message:read_receipt");
+  assert.equal(events[0].payload.userId, "user_1");
+  assert.ok(events[0].payload.readAt instanceof Date);
+});
+
+test("read receipts reject users who are not conversation members", async () => {
+  let updated = false;
+  const gateway = new MessagingGateway({
+    session: { findFirst: async () => ({ id: "session_1", userId: "intruder" }) },
+    conversationParticipant: { findUnique: async () => null, update: async () => { updated = true; } },
+  });
+  const result = await gateway.markRead(socket("intruder"), { conversationId: "private_conversation" });
+  assert.deepEqual(result, { ok: false, code: "NOT_FOUND" });
+  assert.equal(updated, false);
+});
