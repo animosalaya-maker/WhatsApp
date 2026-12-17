@@ -72,6 +72,11 @@ export default function App() {
   const activeIdRef = useRef<string | null>(null);
   const historyRequestRef = useRef(0);
   const readyRef = useRef(false);
+  const meIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    meIdRef.current = me?.id ?? null;
+  }, [me?.id]);
 
   const loadConversations = useCallback(async (auth = token) => {
     if (!auth) return;
@@ -162,20 +167,20 @@ export default function App() {
     socket.on("message:new", (message: Message) => {
       if (activeIdRef.current === message.conversationId) {
         setMessages(current => current.some(item => item.id === message.id) ? current : [...current, message]);
-        if (message.senderId !== me?.id) {
+        if (message.senderId !== meIdRef.current) {
           socket.emit("message:read", { conversationId: message.conversationId });
         }
       }
       loadConversations().catch(() => undefined);
     });
     socket.on("typing:started", (payload: { conversationId: string; userId: string }) => {
-      if (payload.conversationId === activeIdRef.current && payload.userId !== me?.id) setPeerTyping(true);
+      if (payload.conversationId === activeIdRef.current && payload.userId !== meIdRef.current) setPeerTyping(true);
     });
     socket.on("typing:stopped", (payload: { conversationId: string; userId: string }) => {
-      if (payload.conversationId === activeIdRef.current && payload.userId !== me?.id) setPeerTyping(false);
+      if (payload.conversationId === activeIdRef.current && payload.userId !== meIdRef.current) setPeerTyping(false);
     });
     socket.on("message:read_receipt", (receipt: { conversationId: string; userId: string; readAt: string }) => {
-      if (receipt.userId !== me?.id) {
+      if (receipt.userId !== meIdRef.current) {
         setReadAtByConversation(current => ({
           ...current,
           [receipt.conversationId]: !current[receipt.conversationId] || current[receipt.conversationId] < receipt.readAt
