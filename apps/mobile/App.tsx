@@ -54,6 +54,7 @@ export default function App() {
   const [active, setActive] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [readAtByConversation, setReadAtByConversation] = useState<Record<string, string>>({});
+  const [peerTyping, setPeerTyping] = useState(false);
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -167,6 +168,12 @@ export default function App() {
       }
       loadConversations().catch(() => undefined);
     });
+    socket.on("typing:started", (payload: { conversationId: string; userId: string }) => {
+      if (payload.conversationId === activeIdRef.current && payload.userId !== me?.id) setPeerTyping(true);
+    });
+    socket.on("typing:stopped", (payload: { conversationId: string; userId: string }) => {
+      if (payload.conversationId === activeIdRef.current && payload.userId !== me?.id) setPeerTyping(false);
+    });
     socket.on("message:read_receipt", (receipt: { conversationId: string; userId: string; readAt: string }) => {
       if (receipt.userId !== me?.id) {
         setReadAtByConversation(current => ({
@@ -186,6 +193,7 @@ export default function App() {
 
   useEffect(() => {
     activeIdRef.current = active?.id ?? null;
+    setPeerTyping(false);
     if (active?.id && readyRef.current) {
       socketRef.current?.emit("conversation:join", { conversationId: active.id });
       socketRef.current?.emit("message:read", { conversationId: active.id });
@@ -457,7 +465,7 @@ export default function App() {
             <>
               <View style={styles.chatHeader}>
                 <Pressable onPress={() => { historyRequestRef.current += 1; activeIdRef.current = null; setHistoryLoading(false); setMessages([]); setHistoryHasMore(false); setActive(null); }}><Text style={styles.back}>رجوع</Text></Pressable>
-                <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{active.peer?.waslId}</Text></View><Pressable onPress={reportActiveUser}><Text style={styles.safetyText}>إبلاغ</Text></Pressable><Pressable onPress={blockActiveUser}><Text style={styles.logout}>حظر</Text></Pressable>
+                <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{peerTyping ? "يكتب الآن..." : active.peer?.waslId}</Text></View><Pressable onPress={reportActiveUser}><Text style={styles.safetyText}>إبلاغ</Text></Pressable><Pressable onPress={blockActiveUser}><Text style={styles.logout}>حظر</Text></Pressable>
               </View>
               {historyHasMore && <Pressable onPress={loadOlderMessages} disabled={historyLoading} style={styles.loadOlder}>
                 {historyLoading ? <ActivityIndicator color="#25dfcf" /> : <Text style={styles.safetyText}>تحميل الرسائل الأقدم</Text>}
@@ -480,7 +488,20 @@ export default function App() {
               />
               <View style={styles.composer}>
                 <Pressable onPress={pickAndSendAttachment} disabled={busy} style={styles.attachButton}><Text style={styles.sendText}>📎</Text></Pressable>
-                <TextInput value={draft} onChangeText={setDraft} placeholder="اكتب رسالتك..." placeholderTextColor="#71858e" style={[styles.input, styles.flexInput]} multiline />
+                <TextInput
+                  value={draft}
+                  onChangeText={value => {
+                    setDraft(value);
+                    if (active && readyRef.current) {
+                      socketRef.current?.emit(value.trim() ? "typing:start" : "typing:stop", { conversationId: active.id });
+                    }
+                  }}
+                  onBlur={() => { if (active && readyRef.current) socketRef.current?.emit("typing:stop", { conversationId: active.id }); }}
+                  placeholder="اكتب رسالتك..."
+                  placeholderTextColor="#71858e"
+                  style={[styles.input, styles.flexInput]}
+                  multiline
+                />
                 <Pressable onPress={sendMessage} disabled={!draft.trim()} style={styles.sendButton}><Text style={styles.sendText}>إرسال</Text></Pressable>
               </View>
             </>
