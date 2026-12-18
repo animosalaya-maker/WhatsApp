@@ -254,6 +254,8 @@ export default function App() {
       { text: "حظر", style: "destructive", onPress: async () => {
         try {
           await api("/safety/blocks", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId }) });
+          if (activeIdRef.current && readyRef.current) socketRef.current?.emit("conversation:leave", { conversationId: activeIdRef.current });
+          activeIdRef.current = null;
           setActive(null); setMessages([]); await loadSafety(); await loadConversations();
         } catch (e) { setError(e instanceof Error ? e.message : "تعذر حظر المستخدم"); }
       } }
@@ -484,7 +486,7 @@ export default function App() {
           ) : (
             <>
               <View style={styles.chatHeader}>
-                <Pressable onPress={() => { historyRequestRef.current += 1; activeIdRef.current = null; setHistoryLoading(false); setMessages([]); setHistoryHasMore(false); setActive(null); }}><Text style={styles.back}>رجوع</Text></Pressable>
+                <Pressable onPress={() => { const conversationId = activeIdRef.current; if (conversationId && readyRef.current) socketRef.current?.emit("conversation:leave", { conversationId }); historyRequestRef.current += 1; activeIdRef.current = null; setHistoryLoading(false); setMessages([]); setHistoryHasMore(false); setActive(null); }}><Text style={styles.back}>رجوع</Text></Pressable>
                 <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{peerTyping ? "يكتب الآن..." : active.peer?.waslId}</Text></View><Pressable onPress={reportActiveUser}><Text style={styles.safetyText}>إبلاغ</Text></Pressable><Pressable onPress={blockActiveUser}><Text style={styles.logout}>حظر</Text></Pressable>
               </View>
               {historyHasMore && <Pressable onPress={loadOlderMessages} disabled={historyLoading} style={styles.loadOlder}>
