@@ -6,6 +6,27 @@ function socket(userId = "user_1") {
   return { id: "socket_1", data: { waslSession: { id: "session_1", userId } }, disconnect() { this.disconnected = true; } };
 }
 
+test("joining a new conversation leaves the previous conversation room", async () => {
+  const left = [];
+  const joined = [];
+  const client = {
+    ...socket(),
+    rooms: new Set(["socket_1", "user:user_1", "conversation:old"]),
+    leave: async room => { left.push(room); client.rooms.delete(room); },
+    join: async room => { joined.push(room); client.rooms.add(room); },
+  };
+  const gateway = new MessagingGateway({
+    session: { findFirst: async () => ({ id: "session_1", userId: "user_1" }) },
+    conversationParticipant: { findUnique: async () => ({ id: "member_1" }) },
+  });
+  const result = await gateway.joinConversation(client, { conversationId: "new" });
+  assert.deepEqual(result, { ok: true, conversationId: "new" });
+  assert.deepEqual(left, ["conversation:old"]);
+  assert.deepEqual(joined, ["conversation:new"]);
+  assert.ok(client.rooms.has("conversation:new"));
+  assert.ok(!client.rooms.has("conversation:old"));
+});
+
 test("WebSocket message send rejects a revoked or expired session", async () => {
   const gateway = new MessagingGateway({
     session: { findFirst: async () => null },
