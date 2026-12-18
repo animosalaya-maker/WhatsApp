@@ -73,7 +73,13 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     });
     if (!member) return { ok: false, code: "NOT_FOUND" };
     if (await this.isBlocked(conversationId, session.userId)) return { ok: false, code: "NOT_FOUND" };
-    await client.join(this.conversationRoom(conversationId));
+    const targetRoom = this.conversationRoom(conversationId);
+    for (const room of client.rooms) {
+      if (room.startsWith("conversation:") && room !== targetRoom) {
+        await client.leave(room);
+      }
+    }
+    await client.join(targetRoom);
     return { ok: true, conversationId };
   }
 
