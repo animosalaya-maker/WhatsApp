@@ -83,6 +83,20 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     return { ok: true, conversationId };
   }
 
+  @SubscribeMessage("conversation:leave")
+  async leaveConversation(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { conversationId?: string },
+  ) {
+    const session = await this.getActiveSession(client);
+    if (!session) return { ok: false, code: "UNAUTHORIZED" };
+    const conversationId = payload?.conversationId?.trim();
+    if (!conversationId) return { ok: false, code: "INVALID_INPUT" };
+    const room = this.conversationRoom(conversationId);
+    if (client.rooms.has(room)) await client.leave(room);
+    return { ok: true, conversationId };
+  }
+
   @SubscribeMessage("message:send")
   async sendMessage(
     @ConnectedSocket() client: AuthenticatedSocket,
