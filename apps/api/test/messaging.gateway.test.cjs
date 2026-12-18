@@ -6,6 +6,22 @@ function socket(userId = "user_1") {
   return { id: "socket_1", data: { waslSession: { id: "session_1", userId } }, disconnect() { this.disconnected = true; } };
 }
 
+test("leaving a conversation removes the socket from its private room", async () => {
+  const left = [];
+  const client = {
+    ...socket(),
+    rooms: new Set(["socket_1", "user:user_1", "conversation:chat_1"]),
+    leave: async room => { left.push(room); client.rooms.delete(room); },
+  };
+  const gateway = new MessagingGateway({
+    session: { findFirst: async () => ({ id: "session_1", userId: "user_1" }) },
+  });
+  const result = await gateway.leaveConversation(client, { conversationId: "chat_1" });
+  assert.deepEqual(result, { ok: true, conversationId: "chat_1" });
+  assert.deepEqual(left, ["conversation:chat_1"]);
+  assert.ok(!client.rooms.has("conversation:chat_1"));
+});
+
 test("joining a new conversation leaves the previous conversation room", async () => {
   const left = [];
   const joined = [];
