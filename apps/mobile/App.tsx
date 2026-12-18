@@ -73,6 +73,7 @@ export default function App() {
   const historyRequestRef = useRef(0);
   const readyRef = useRef(false);
   const meIdRef = useRef<string | null>(null);
+  const peerTypingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     meIdRef.current = me?.id ?? null;
@@ -174,10 +175,19 @@ export default function App() {
       loadConversations().catch(() => undefined);
     });
     socket.on("typing:started", (payload: { conversationId: string; userId: string }) => {
-      if (payload.conversationId === activeIdRef.current && payload.userId !== meIdRef.current) setPeerTyping(true);
+      if (payload.conversationId !== activeIdRef.current || payload.userId === meIdRef.current) return;
+      if (peerTypingTimeoutRef.current) clearTimeout(peerTypingTimeoutRef.current);
+      setPeerTyping(true);
+      peerTypingTimeoutRef.current = setTimeout(() => {
+        setPeerTyping(false);
+        peerTypingTimeoutRef.current = null;
+      }, 4000);
     });
     socket.on("typing:stopped", (payload: { conversationId: string; userId: string }) => {
-      if (payload.conversationId === activeIdRef.current && payload.userId !== meIdRef.current) setPeerTyping(false);
+      if (payload.conversationId !== activeIdRef.current || payload.userId === meIdRef.current) return;
+      if (peerTypingTimeoutRef.current) clearTimeout(peerTypingTimeoutRef.current);
+      peerTypingTimeoutRef.current = null;
+      setPeerTyping(false);
     });
     socket.on("message:read_receipt", (receipt: { conversationId: string; userId: string; readAt: string }) => {
       if (receipt.userId !== meIdRef.current) {
@@ -191,6 +201,9 @@ export default function App() {
     });
     return () => {
       readyRef.current = false;
+      if (peerTypingTimeoutRef.current) clearTimeout(peerTypingTimeoutRef.current);
+      peerTypingTimeoutRef.current = null;
+      setPeerTyping(false);
       socket.disconnect();
       socketRef.current = null;
     };
@@ -198,6 +211,8 @@ export default function App() {
 
   useEffect(() => {
     activeIdRef.current = active?.id ?? null;
+    if (peerTypingTimeoutRef.current) clearTimeout(peerTypingTimeoutRef.current);
+    peerTypingTimeoutRef.current = null;
     setPeerTyping(false);
     if (active?.id && readyRef.current) {
       socketRef.current?.emit("conversation:join", { conversationId: active.id });
