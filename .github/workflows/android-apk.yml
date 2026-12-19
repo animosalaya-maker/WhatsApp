@@ -48,19 +48,21 @@ jobs:
         working-directory: apps/mobile/android
         shell: bash
         run: |
-          echo '--- Kotlin version declarations before patch ---'
-          grep -RIn --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' . || true
-          mapfile -t version_files < <(grep -RIl --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' . || true)
+          repo_root="$(cd ../../.. && pwd)"
+          echo "--- Kotlin 1.9.24 declarations across generated project and dependencies ---"
+          grep -RIn --exclude-dir=.git --exclude-dir=.gradle --exclude-dir=build --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' "$repo_root/apps/mobile/android" "$repo_root/node_modules" || true
+          mapfile -t version_files < <(grep -RIl --exclude-dir=.git --exclude-dir=.gradle --exclude-dir=build --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' "$repo_root/apps/mobile/android" "$repo_root/node_modules" || true)
           if [ "${#version_files[@]}" -eq 0 ]; then
-            echo 'No Kotlin 1.9.24 declaration found in generated Gradle configuration.'
+            echo 'No Kotlin 1.9.24 declaration found. Inspect generated build configuration.'
+            find "$repo_root/apps/mobile/android" -maxdepth 3 -type f \( -name '*.gradle' -o -name '*.properties' -o -name '*.toml' \) -print
             exit 1
           fi
           for file in "${version_files[@]}"; do
             sed -i 's/1\.9\.24/1.9.25/g' "$file"
           done
-          echo '--- Kotlin version declarations after patch ---'
-          grep -RIn --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.25' . || true
-          if grep -RIn --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' .; then
+          echo "--- Kotlin 1.9.25 declarations after patch ---"
+          grep -RIn --exclude-dir=.git --exclude-dir=.gradle --exclude-dir=build --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.25' "$repo_root/apps/mobile/android" "$repo_root/node_modules" || true
+          if grep -RIn --exclude-dir=.git --exclude-dir=.gradle --exclude-dir=build --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' "$repo_root/apps/mobile/android" "$repo_root/node_modules"; then
             echo 'A stale Kotlin 1.9.24 declaration remains.'
             exit 1
           fi
