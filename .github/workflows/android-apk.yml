@@ -42,7 +42,7 @@ jobs:
       - name: Fix Node module resolution for generated Gradle scripts
         working-directory: apps/mobile/android
         run: |
-          sed -i 's|entryFile = .*|entryFile = file("$projectRoot/node_modules/expo/AppEntry.js")|' app/build.gradle
+          sed -i 's|entryFile = .*|entryFile = file("$projectRoot/../../node_modules/expo/AppEntry.js")|' app/build.gradle
 
       - name: Bundle JavaScript inside the debug APK
         working-directory: apps/mobile/android
