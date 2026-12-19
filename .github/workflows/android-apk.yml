@@ -44,6 +44,27 @@ jobs:
         run: |
           sed -i 's|entryFile = .*|entryFile = file("$projectRoot/node_modules/expo/AppEntry.js")|' app/build.gradle
 
+      - name: Align Kotlin with Compose compiler
+        working-directory: apps/mobile/android
+        shell: bash
+        run: |
+          echo '--- Kotlin version declarations before patch ---'
+          grep -RIn --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' . || true
+          mapfile -t version_files < <(grep -RIl --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' . || true)
+          if [ "${#version_files[@]}" -eq 0 ]; then
+            echo 'No Kotlin 1.9.24 declaration found in generated Gradle configuration.'
+            exit 1
+          fi
+          for file in "${version_files[@]}"; do
+            sed -i 's/1\.9\.24/1.9.25/g' "$file"
+          done
+          echo '--- Kotlin version declarations after patch ---'
+          grep -RIn --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.25' . || true
+          if grep -RIn --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' .; then
+            echo 'A stale Kotlin 1.9.24 declaration remains.'
+            exit 1
+          fi
+
       - name: Inspect generated Android Gradle configuration
         working-directory: apps/mobile/android
         run: |
