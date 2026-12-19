@@ -54,10 +54,13 @@ jobs:
             echo 'Expected Expo React Native debuggableVariants setting was not generated.'
             exit 1
           fi
-          sed -i 's/debuggableVariants = \["debug"\]/debuggableVariants = []/' app/build.gradle
+          # Expo's generated Gradle file comments out this option; the React Native
+          # plugin defaults to treating "debug" as Metro-served and skips bundling.
+          # Add an explicit empty list so debug APKs embed index.android.bundle.
+          sed -i '/^react {[[:space:]]*$/a\\    debuggableVariants = []' app/build.gradle
           grep -n 'debuggableVariants' app/build.gradle
-          if grep -q 'debuggableVariants = \["debug"\]' app/build.gradle; then
-            echo 'Debug variant is still configured to require Metro.'
+          if ! grep -q '^    debuggableVariants = \[\]' app/build.gradle; then
+            echo 'Debug variant is not configured to embed the JS bundle.'
             exit 1
           fi
 
