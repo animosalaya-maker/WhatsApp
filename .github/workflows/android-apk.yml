@@ -39,6 +39,10 @@ jobs:
         env:
           CI: 1
 
+      - name: Fix Node module resolution for generated Gradle scripts
+        working-directory: apps/mobile/android
+        run: sed -i 's/execute(null, rootDir)/execute(null, file(projectRoot))/g' app/build.gradle
+
       - name: Inspect generated Android Gradle configuration
         working-directory: apps/mobile/android
         run: |
