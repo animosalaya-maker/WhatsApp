@@ -41,7 +41,8 @@ jobs:
 
       - name: Fix Node module resolution for generated Gradle scripts
         working-directory: apps/mobile/android
-        run: sed -i 's/execute(null, rootDir)/execute(null, file(projectRoot))/g' app/build.gradle
+        run: |
+          sed -i 's|entryFile = .*|entryFile = file("$projectRoot/node_modules/expo/AppEntry.js")|' app/build.gradle
 
       - name: Inspect generated Android Gradle configuration
         working-directory: apps/mobile/android
