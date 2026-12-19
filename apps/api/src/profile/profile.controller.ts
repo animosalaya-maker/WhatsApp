@@ -32,7 +32,7 @@ export class ProfileController {
         where: { userId: session.userId },
         data: {
           ...(dto.displayName !== undefined ? { displayName: dto.displayName.trim() } : {}),
-          ...(dto.username !== undefined ? { username: dto.username.toLowerCase() } : {}),
+          ...(dto.username !== undefined ? { username: dto.username === null ? null : dto.username.toLowerCase() } : {}),
           ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
           ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl } : {}),
           ...(dto.coverUrl !== undefined ? { coverUrl: dto.coverUrl } : {}),

@@ -73,7 +73,27 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     });
     if (!member) return { ok: false, code: "NOT_FOUND" };
     if (await this.isBlocked(conversationId, session.userId)) return { ok: false, code: "NOT_FOUND" };
-    await client.join(this.conversationRoom(conversationId));
+    const targetRoom = this.conversationRoom(conversationId);
+    for (const room of client.rooms) {
+      if (room.startsWith("conversation:") && room !== targetRoom) {
+        await client.leave(room);
+      }
+    }
+    await client.join(targetRoom);
+    return { ok: true, conversationId };
+  }
+
+  @SubscribeMessage("conversation:leave")
+  async leaveConversation(
+    @ConnectedSocket() client: AuthenticatedSocket,
+    @MessageBody() payload: { conversationId?: string },
+  ) {
+    const session = await this.getActiveSession(client);
+    if (!session) return { ok: false, code: "UNAUTHORIZED" };
+    const conversationId = payload?.conversationId?.trim();
+    if (!conversationId) return { ok: false, code: "INVALID_INPUT" };
+    const room = this.conversationRoom(conversationId);
+    if (client.rooms.has(room)) await client.leave(room);
     return { ok: true, conversationId };
   }
 

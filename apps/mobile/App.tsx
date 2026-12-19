@@ -53,6 +53,10 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [active, setActive] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [readAtByConversation, setReadAtByConversation] = useState<Record<string, string>>({});
+  const [peerTyping, setPeerTyping] = useState(false);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [socketState, setSocketState] = useState("غير متصل");
@@ -60,9 +64,20 @@ export default function App() {
   const [privacy, setPrivacy] = useState<PrivacySettings>({ lastSeenVisibility: "CONTACTS", profileVisibility: "EVERYONE", aboutVisibility: "CONTACTS", readReceipts: true });
   const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
   const [deviceSessions, setDeviceSessions] = useState<DeviceSession[]>([]);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [profileUsername, setProfileUsername] = useState("");
+  const [profileBio, setProfileBio] = useState("");
   const socketRef = useRef<Socket | null>(null);
   const activeIdRef = useRef<string | null>(null);
+  const historyRequestRef = useRef(0);
   const readyRef = useRef(false);
+  const meIdRef = useRef<string | null>(null);
+  const peerTypingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    meIdRef.current = me?.id ?? null;
+  }, [me?.id]);
 
   const loadConversations = useCallback(async (auth = token) => {
     if (!auth) return;
@@ -71,9 +86,42 @@ export default function App() {
   }, [token]);
 
   const loadHistory = useCallback(async (conversation: Conversation, auth = token) => {
-    const result = await api<{ items: Message[] }>(`/conversations/${conversation.id}/messages`, auth);
-    setMessages(result.items);
+    const requestId = ++historyRequestRef.current;
+    setHistoryLoading(true);
+    setMessages([]);
+    setHistoryHasMore(false);
+    try {
+      const result = await api<{ items: Message[]; hasMore: boolean }>(`/conversations/${conversation.id}/messages`, auth);
+      if (requestId !== historyRequestRef.current || activeIdRef.current !== conversation.id) return;
+      setMessages(result.items);
+      setHistoryHasMore(result.hasMore);
+    } finally {
+      if (requestId === historyRequestRef.current) setHistoryLoading(false);
+    }
   }, [token]);
+
+  const loadOlderMessages = useCallback(async () => {
+    if (!active || !historyHasMore || historyLoading || messages.length === 0) return;
+    const conversationId = active.id;
+    const requestId = historyRequestRef.current;
+    const oldest = messages[0];
+    setHistoryLoading(true);
+    try {
+      const result = await api<{ items: Message[]; hasMore: boolean }>(
+        `/conversations/${active.id}/messages?before=${encodeURIComponent(oldest.createdAt)}&beforeId=${encodeURIComponent(oldest.id)}`, token
+      );
+      if (requestId !== historyRequestRef.current || activeIdRef.current !== conversationId) return;
+      setMessages(current => {
+        const known = new Set(current.map(message => message.id));
+        return [...result.items.filter(message => !known.has(message.id)), ...current];
+      });
+      setHistoryHasMore(result.hasMore);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذّر تحميل الرسائل الأقدم");
+    } finally {
+      if (requestId === historyRequestRef.current) setHistoryLoading(false);
+    }
+  }, [active, historyHasMore, historyLoading, messages, token]);
 
   useEffect(() => {
     SecureStore.getItemAsync(SESSION_KEY).then(saved => { if (saved) setToken(saved); });
@@ -99,7 +147,7 @@ export default function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [token, loadConversations]);
+  }, [token, loadConversations, me?.id]);
 
   useEffect(() => {
     if (!token) return;
@@ -120,11 +168,42 @@ export default function App() {
     socket.on("message:new", (message: Message) => {
       if (activeIdRef.current === message.conversationId) {
         setMessages(current => current.some(item => item.id === message.id) ? current : [...current, message]);
+        if (message.senderId !== meIdRef.current) {
+          socket.emit("message:read", { conversationId: message.conversationId });
+        }
       }
       loadConversations().catch(() => undefined);
     });
+    socket.on("typing:started", (payload: { conversationId: string; userId: string }) => {
+      if (payload.conversationId !== activeIdRef.current || payload.userId === meIdRef.current) return;
+      if (peerTypingTimeoutRef.current) clearTimeout(peerTypingTimeoutRef.current);
+      setPeerTyping(true);
+      peerTypingTimeoutRef.current = setTimeout(() => {
+        setPeerTyping(false);
+        peerTypingTimeoutRef.current = null;
+      }, 4000);
+    });
+    socket.on("typing:stopped", (payload: { conversationId: string; userId: string }) => {
+      if (payload.conversationId !== activeIdRef.current || payload.userId === meIdRef.current) return;
+      if (peerTypingTimeoutRef.current) clearTimeout(peerTypingTimeoutRef.current);
+      peerTypingTimeoutRef.current = null;
+      setPeerTyping(false);
+    });
+    socket.on("message:read_receipt", (receipt: { conversationId: string; userId: string; readAt: string }) => {
+      if (receipt.userId !== meIdRef.current) {
+        setReadAtByConversation(current => ({
+          ...current,
+          [receipt.conversationId]: !current[receipt.conversationId] || current[receipt.conversationId] < receipt.readAt
+            ? receipt.readAt
+            : current[receipt.conversationId]
+        }));
+      }
+    });
     return () => {
       readyRef.current = false;
+      if (peerTypingTimeoutRef.current) clearTimeout(peerTypingTimeoutRef.current);
+      peerTypingTimeoutRef.current = null;
+      setPeerTyping(false);
       socket.disconnect();
       socketRef.current = null;
     };
@@ -132,6 +211,9 @@ export default function App() {
 
   useEffect(() => {
     activeIdRef.current = active?.id ?? null;
+    if (peerTypingTimeoutRef.current) clearTimeout(peerTypingTimeoutRef.current);
+    peerTypingTimeoutRef.current = null;
+    setPeerTyping(false);
     if (active?.id && readyRef.current) {
       socketRef.current?.emit("conversation:join", { conversationId: active.id });
       socketRef.current?.emit("message:read", { conversationId: active.id });
@@ -154,6 +236,16 @@ export default function App() {
     catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الخصوصية"); }
   }
 
+  async function saveProfile() {
+    setBusy(true); setError("");
+    try {
+      const profile = await api<Profile>("/me/profile", token, { method: "PATCH", body: JSON.stringify({ displayName: profileName.trim(), username: profileUsername.trim() || null, bio: profileBio }) });
+      setMe(current => current ? { ...current, profile } : current);
+      setProfileOpen(false);
+    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الملف الشخصي"); }
+    finally { setBusy(false); }
+  }
+
   async function blockActiveUser() {
     const waslId = active?.peer?.waslId;
     if (!waslId) return;
@@ -162,6 +254,8 @@ export default function App() {
       { text: "حظر", style: "destructive", onPress: async () => {
         try {
           await api("/safety/blocks", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId }) });
+          if (activeIdRef.current && readyRef.current) socketRef.current?.emit("conversation:leave", { conversationId: activeIdRef.current });
+          activeIdRef.current = null;
           setActive(null); setMessages([]); await loadSafety(); await loadConversations();
         } catch (e) { setError(e instanceof Error ? e.message : "تعذر حظر المستخدم"); }
       } }
@@ -203,6 +297,7 @@ export default function App() {
   }
 
   async function openConversation(item: Conversation) {
+    activeIdRef.current = item.id;
     setActive(item); setError("");
     try {
       await loadHistory(item);
@@ -334,6 +429,21 @@ export default function App() {
                 <Text style={styles.mutedSmall}>معرّف WASL الخاص بك</Text>
                 <Text selectable style={styles.waslId}>{me.waslId}</Text>
               </View>
+              <Pressable style={styles.safetyToggle} onPress={() => {
+                setProfileName(me.profile?.displayName || "");
+                setProfileUsername(me.profile?.username || "");
+                setProfileBio(me.profile?.bio || "");
+                setProfileOpen(value => !value);
+              }}><Text style={styles.safetyText}>{profileOpen ? "إغلاق تعديل الملف الشخصي" : "تعديل الملف الشخصي"}</Text></Pressable>
+              {profileOpen && <View style={styles.safetyPanel}>
+                <Text style={styles.sectionTitle}>الاسم الظاهر</Text>
+                <TextInput value={profileName} onChangeText={setProfileName} maxLength={60} placeholder="اسمك" placeholderTextColor="#71858e" style={styles.input} />
+                <Text style={styles.sectionTitle}>اسم المستخدم</Text>
+                <TextInput value={profileUsername} onChangeText={setProfileUsername} autoCapitalize="none" maxLength={24} placeholder="username (3-24)" placeholderTextColor="#71858e" style={styles.input} />
+                <Text style={styles.sectionTitle}>النبذة</Text>
+                <TextInput value={profileBio} onChangeText={setProfileBio} maxLength={160} multiline placeholder="اكتب نبذة قصيرة عنك" placeholderTextColor="#71858e" style={styles.input} />
+                <Pressable disabled={busy || profileName.trim().length < 2} onPress={saveProfile} style={styles.primary}><Text style={styles.primaryText}>{busy ? "جارٍ الحفظ..." : "حفظ التعديلات"}</Text></Pressable>
+              </View>}
               <View style={styles.newChat}>
                 <TextInput value={targetId} onChangeText={setTargetId} placeholder="أدخل WASL ID لبدء محادثة" placeholderTextColor="#71858e" autoCapitalize="characters" style={[styles.input, styles.flexInput]} />
                 <Pressable onPress={startConversation} disabled={busy} style={styles.addButton}><Text style={styles.addText}>+</Text></Pressable>
@@ -376,9 +486,12 @@ export default function App() {
           ) : (
             <>
               <View style={styles.chatHeader}>
-                <Pressable onPress={() => setActive(null)}><Text style={styles.back}>رجوع</Text></Pressable>
-                <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{active.peer?.waslId}</Text></View><Pressable onPress={reportActiveUser}><Text style={styles.safetyText}>إبلاغ</Text></Pressable><Pressable onPress={blockActiveUser}><Text style={styles.logout}>حظر</Text></Pressable>
+                <Pressable onPress={() => { const conversationId = activeIdRef.current; if (conversationId && readyRef.current) socketRef.current?.emit("conversation:leave", { conversationId }); historyRequestRef.current += 1; activeIdRef.current = null; setHistoryLoading(false); setMessages([]); setHistoryHasMore(false); setActive(null); }}><Text style={styles.back}>رجوع</Text></Pressable>
+                <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{peerTyping ? "يكتب الآن..." : active.peer?.waslId}</Text></View><Pressable onPress={reportActiveUser}><Text style={styles.safetyText}>إبلاغ</Text></Pressable><Pressable onPress={blockActiveUser}><Text style={styles.logout}>حظر</Text></Pressable>
               </View>
+              {historyHasMore && <Pressable onPress={loadOlderMessages} disabled={historyLoading} style={styles.loadOlder}>
+                {historyLoading ? <ActivityIndicator color="#25dfcf" /> : <Text style={styles.safetyText}>تحميل الرسائل الأقدم</Text>}
+              </Pressable>}
               <FlatList
                 style={styles.messages}
                 contentContainerStyle={styles.messageContent}
@@ -389,7 +502,7 @@ export default function App() {
                     <View style={[styles.bubble, item.senderId === me.id ? styles.mineBubble : styles.theirBubble]}>
                       {item.body !== "[attachment]" && <Text style={styles.messageText}>{item.body}</Text>}
                       {(item.attachments || (item.attachment ? [item.attachment] : [])).map(file => <Pressable key={file.id} disabled={busy} onPress={() => downloadAttachment(file)}><Text style={styles.attachmentText}>📎 {file.originalName} · {(file.size / 1024).toFixed(1)} KB · تنزيل</Text></Pressable>)}
-                      <Text style={styles.messageTime}>{new Date(item.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</Text>
+                      <Text style={styles.messageTime}>{new Date(item.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}{item.senderId === me.id && readAtByConversation[active.id] && new Date(readAtByConversation[active.id]).getTime() >= new Date(item.createdAt).getTime() ? " · تمت القراءة" : ""}</Text>
                     </View>
                   </View>
                 )}
@@ -397,7 +510,20 @@ export default function App() {
               />
               <View style={styles.composer}>
                 <Pressable onPress={pickAndSendAttachment} disabled={busy} style={styles.attachButton}><Text style={styles.sendText}>📎</Text></Pressable>
-                <TextInput value={draft} onChangeText={setDraft} placeholder="اكتب رسالتك..." placeholderTextColor="#71858e" style={[styles.input, styles.flexInput]} multiline />
+                <TextInput
+                  value={draft}
+                  onChangeText={value => {
+                    setDraft(value);
+                    if (active && readyRef.current) {
+                      socketRef.current?.emit(value.trim() ? "typing:start" : "typing:stop", { conversationId: active.id });
+                    }
+                  }}
+                  onBlur={() => { if (active && readyRef.current) socketRef.current?.emit("typing:stop", { conversationId: active.id }); }}
+                  placeholder="اكتب رسالتك..."
+                  placeholderTextColor="#71858e"
+                  style={[styles.input, styles.flexInput]}
+                  multiline
+                />
                 <Pressable onPress={sendMessage} disabled={!draft.trim()} style={styles.sendButton}><Text style={styles.sendText}>إرسال</Text></Pressable>
               </View>
             </>
@@ -463,6 +589,7 @@ const styles = StyleSheet.create({
   back: { color: "#25dfcf", fontWeight: "700" },
   chatTitle: { flex: 1 },
   messages: { flex: 1 },
+  loadOlder: { alignSelf: "center", paddingHorizontal: 16, paddingVertical: 9, marginTop: 8, borderRadius: 10, backgroundColor: "#10252c" },
   messageContent: { padding: 15, gap: 12, flexGrow: 1, justifyContent: "flex-end" },
   messageRow: { flexDirection: "row" },
   mine: { justifyContent: "flex-end" },
