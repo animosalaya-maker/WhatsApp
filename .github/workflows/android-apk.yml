@@ -2,6 +2,10 @@ name: WASL Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      api_url:
+        description: "Public API address, ending in /api (default: the WASL_API_URL repository variable)"
+        required: false
   push:
     branches:
       - feature/mobile-profile-settings
@@ -10,6 +14,12 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/android-apk.yml"
+
+permissions:
+  contents: read
+
+env:
+  EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.WASL_API_URL }}
 
 jobs:
   build-android-apk:
@@ -30,8 +40,21 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # A manual build must be usable on a phone. Until the server exists, a push still
+      # verifies the build, but the result is clearly labelled and reports itself as unconfigured.
+      - name: Check API address
+        run: |
+          if [ -z "$EXPO_PUBLIC_API_URL" ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo "::warning::WASL_API_URL is not set. This APK cannot register or log in."
+            echo "APK_NAME=wasl-android-debug-NO-SERVER" >> "$GITHUB_ENV"
+          else
+            node apps/mobile/scripts/check-api-url.mjs
+            curl --fail --silent --show-error --max-time 20 "${EXPO_PUBLIC_API_URL%/}/health/ready"
+            echo "APK_NAME=wasl-android-debug" >> "$GITHUB_ENV"
+          fi
+
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Generate native Android project
         working-directory: apps/mobile
@@ -99,10 +122,24 @@ jobs:
         working-directory: apps/mobile/android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
+      - name: Verify APK contents
+        shell: bash
+        run: |
+          apk=apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -p "$apk" assets/index.android.bundle > /tmp/bundle.js
+          test "$(stat -c %s /tmp/bundle.js)" -gt 500000 || { echo 'JavaScript bundle is missing.'; exit 1; }
+          if grep -aq 'localhost:4000' /tmp/bundle.js; then echo 'Bundle contains a localhost API address.'; exit 1; fi
+          if [ -n "$EXPO_PUBLIC_API_URL" ]; then grep -aqF "${EXPO_PUBLIC_API_URL%/}" /tmp/bundle.js || { echo 'API address is not embedded.'; exit 1; }; fi
+          aapt="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" | grep -E '^(package|sdkVersion|targetSdkVersion|uses-permission)'
+          (cd "$(dirname "$apk")" && sha256sum app-debug.apk | tee app-debug.apk.sha256)
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: wasl-android-debug
-          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ env.APK_NAME }}
+          path: |
+            apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
           retention-days: 14
