@@ -57,7 +57,7 @@ jobs:
       - name: Build, migrate and start
         run: docker compose up -d --build --wait --wait-timeout 300 postgres api
       - name: Check that the schema matches the migrations
-        run: docker compose run --rm migrate npx --workspace @wasl/api prisma migrate status --schema apps/api/prisma/schema.prisma
+        run: docker compose run --rm migrate npm --workspace @wasl/api exec -- prisma migrate status
       - name: Database is not published
         run: test -z "$(docker compose port postgres 5432 2>/dev/null | grep -v ':0$')"
       - name: End-to-end test
