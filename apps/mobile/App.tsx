@@ -9,8 +9,9 @@ import * as FileSystem from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { io, Socket } from "socket.io-client";
+import { api, errorMessage, isSessionExpired } from "./src/api";
+import { API_URL, SOCKET_URL } from "./src/config";
 
-const API = (process.env.EXPO_PUBLIC_API_URL || "http://localhost:4000/api").replace(/\/$/, "");
 const SESSION_KEY = "wasl_session";
 
 type Profile = { displayName: string; username?: string | null; avatarUrl?: string | null; bio?: string | null };
@@ -18,28 +19,13 @@ type Me = { id: string; waslId: string; profile: Profile };
 type PrivacySettings = { lastSeenVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; profileVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; aboutVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; readReceipts: boolean };
 type Attachment = { id: string; originalName: string; mimeType: string; size: number };
 type DeviceSession = { id: string; deviceName?: string | null; deviceType?: string | null; lastSeenAt: string; createdAt: string; expiresAt: string; isCurrent: boolean };
-type Message = { id: string; conversationId?: string; senderId: string; body: string; createdAt: string; attachment?: Attachment; attachments?: Attachment[] };
+type Message = { id: string; conversationId?: string; senderId: string; body: string; createdAt: string; editedAt?: string | null; attachment?: Attachment; attachments?: Attachment[] };
 type Conversation = {
   id: string; peer?: { waslId: string; profile?: Profile } | null;
   lastMessage?: Message | null;
 };
 
-async function api<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init.headers || {})
-    }
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = Array.isArray(data.message) ? data.message.join("، ") : data.message;
-    throw new Error(message || "تعذّر تنفيذ الطلب");
-  }
-  return data as T;
-}
+const ATTACHMENT_BODY = "[attachment]";
 
 export default function App() {
   const [token, setToken] = useState("");
@@ -58,6 +44,8 @@ export default function App() {
   const [historyHasMore, setHistoryHasMore] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(true);
+  const [connectAttempt, setConnectAttempt] = useState(0);
   const [error, setError] = useState("");
   const [socketState, setSocketState] = useState("غير متصل");
   const [safetyOpen, setSafetyOpen] = useState(false);
@@ -117,14 +105,17 @@ export default function App() {
       });
       setHistoryHasMore(result.hasMore);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "تعذّر تحميل الرسائل الأقدم");
+      setError(errorMessage(e, "تعذّر تحميل الرسائل الأقدم"));
     } finally {
       if (requestId === historyRequestRef.current) setHistoryLoading(false);
     }
   }, [active, historyHasMore, historyLoading, messages, token]);
 
   useEffect(() => {
-    SecureStore.getItemAsync(SESSION_KEY).then(saved => { if (saved) setToken(saved); });
+    SecureStore.getItemAsync(SESSION_KEY)
+      .then(saved => { if (saved) setToken(saved); })
+      .catch(() => undefined)
+      .finally(() => setRestoring(false));
   }, []);
 
   useEffect(() => {
@@ -138,20 +129,20 @@ export default function App() {
         await loadConversations(token);
         await loadSafety();
       } catch (e) {
-        await SecureStore.deleteItemAsync(SESSION_KEY);
-        if (!cancelled) {
-          setToken("");
-          setMe(null);
-          setError(e instanceof Error ? e.message : "انتهت الجلسة");
+        // Only the server can end a session. Being offline must not sign the user out.
+        if (isSessionExpired(e)) {
+          await SecureStore.deleteItemAsync(SESSION_KEY);
+          if (!cancelled) { setToken(""); setMe(null); }
         }
+        if (!cancelled) setError(errorMessage(e, "انتهت الجلسة"));
       }
     })();
     return () => { cancelled = true; };
-  }, [token, loadConversations, me?.id]);
+  }, [token, loadConversations, connectAttempt]);
 
   useEffect(() => {
-    if (!token) return;
-    const socket = io(API.replace(/\/api$/, "") + "/messaging", {
+    if (!token || !API_URL) return;
+    const socket = io(SOCKET_URL, {
       auth: { token }, transports: ["websocket", "polling"]
     });
     socketRef.current = socket;
@@ -172,7 +163,14 @@ export default function App() {
           socket.emit("message:read", { conversationId: message.conversationId });
         }
       }
-      loadConversations().catch(() => undefined);
+    });
+    socket.on("conversation:activity", () => { loadConversations().catch(() => undefined); });
+    socket.on("message:updated", (message: Message) => {
+      if (activeIdRef.current !== message.conversationId) return;
+      setMessages(current => current.map(item => item.id === message.id ? { ...item, ...message } : item));
+    });
+    socket.on("message:deleted", (payload: { id: string }) => {
+      setMessages(current => current.filter(item => item.id !== payload.id));
     });
     socket.on("typing:started", (payload: { conversationId: string; userId: string }) => {
       if (payload.conversationId !== activeIdRef.current || payload.userId === meIdRef.current) return;
@@ -228,12 +226,12 @@ export default function App() {
         api<DeviceSession[]>("/sessions", token)
       ]);
       setPrivacy(settings); setBlockedUsers(blocks); setDeviceSessions(sessions);
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل إعدادات الأمان"); }
+    } catch (e) { setError(errorMessage(e, "تعذر تحميل إعدادات الأمان")); }
   }
 
   async function savePrivacy(patch: Partial<PrivacySettings>) {
     try { setPrivacy(await api<PrivacySettings>("/safety/privacy", token, { method: "PATCH", body: JSON.stringify(patch) })); }
-    catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الخصوصية"); }
+    catch (e) { setError(errorMessage(e, "تعذر حفظ الخصوصية")); }
   }
 
   async function saveProfile() {
@@ -242,7 +240,7 @@ export default function App() {
       const profile = await api<Profile>("/me/profile", token, { method: "PATCH", body: JSON.stringify({ displayName: profileName.trim(), username: profileUsername.trim() || null, bio: profileBio }) });
       setMe(current => current ? { ...current, profile } : current);
       setProfileOpen(false);
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الملف الشخصي"); }
+    } catch (e) { setError(errorMessage(e, "تعذر حفظ الملف الشخصي")); }
     finally { setBusy(false); }
   }
 
@@ -257,16 +255,23 @@ export default function App() {
           if (activeIdRef.current && readyRef.current) socketRef.current?.emit("conversation:leave", { conversationId: activeIdRef.current });
           activeIdRef.current = null;
           setActive(null); setMessages([]); await loadSafety(); await loadConversations();
-        } catch (e) { setError(e instanceof Error ? e.message : "تعذر حظر المستخدم"); }
+        } catch (e) { setError(errorMessage(e, "تعذر حظر المستخدم")); }
       } }
     ]);
+  }
+
+  async function unblockUser(waslId: string) {
+    try {
+      await api("/safety/blocks/" + waslId, token, { method: "DELETE" });
+      await loadSafety(); await loadConversations();
+    } catch (e) { setError(errorMessage(e, "تعذر إلغاء الحظر")); }
   }
 
   async function revokeDeviceSession(id: string) {
     try {
       await api("/sessions/" + id, token, { method: "DELETE" });
       await loadSafety();
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إنهاء الجلسة"); }
+    } catch (e) { setError(errorMessage(e, "تعذر إنهاء الجلسة")); }
   }
 
   async function reportActiveUser() {
@@ -275,10 +280,13 @@ export default function App() {
     try {
       await api("/safety/reports", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId, reason: "SPAM" }) });
       setError("تم إرسال البلاغ للمراجعة");
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إرسال البلاغ"); }
+    } catch (e) { setError(errorMessage(e, "تعذر إرسال البلاغ")); }
   }
 
   async function authenticate() {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError("اكتب بريداً إلكترونياً صحيحاً.");
+    if (password.length < 10) return setError("كلمة المرور يجب أن تكون 10 أحرف على الأقل.");
+    if (mode === "register" && displayName.trim().length < 2) return setError("اكتب الاسم الظاهر (حرفان على الأقل).");
     setBusy(true); setError("");
     try {
       const data = await api<{ session: { token: string } }>(
@@ -291,8 +299,9 @@ export default function App() {
         }) }
       );
       await SecureStore.setItemAsync(SESSION_KEY, data.session.token, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+      setPassword("");
       setToken(data.session.token);
-    } catch (e) { setError(e instanceof Error ? e.message : "فشل تسجيل الدخول"); }
+    } catch (e) { setError(errorMessage(e, "فشل تسجيل الدخول")); }
     finally { setBusy(false); }
   }
 
@@ -305,7 +314,7 @@ export default function App() {
         socketRef.current?.emit("conversation:join", { conversationId: item.id });
         socketRef.current?.emit("message:read", { conversationId: item.id });
       }
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذّر تحميل الرسائل"); }
+    } catch (e) { setError(errorMessage(e, "تعذّر تحميل الرسائل")); }
   }
 
   async function startConversation() {
@@ -321,7 +330,7 @@ export default function App() {
       const found = rows.find(row => row.peer?.waslId === normalized);
       if (found) await openConversation(found);
       setTargetId("");
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذّر بدء المحادثة"); }
+    } catch (e) { setError(errorMessage(e, "تعذّر بدء المحادثة")); }
     finally { setBusy(false); }
   }
 
@@ -336,7 +345,7 @@ export default function App() {
       await loadConversations();
     } catch (e) {
       setDraft(body);
-      setError(e instanceof Error ? e.message : "فشل إرسال الرسالة");
+      setError(errorMessage(e, "فشل إرسال الرسالة"));
     }
   }
 
@@ -344,17 +353,17 @@ export default function App() {
     if (!active) return;
     try {
       setBusy(true); setError("");
-      const safeName = file.originalName.split(/[\\\\/]/).pop()?.replace(/[\\u0000-\\u001f]/g, "_") || "wasl-file";
+      const safeName = file.originalName.split(/[\\\\/]/).pop()?.replace(/[\u0000-\u001f]/g, "_") || "wasl-file";
       const target = `${FileSystem.cacheDirectory || ""}${safeName}`;
       const result = await FileSystem.downloadAsync(
-        `${API}/conversations/${active.id}/attachments/${file.id}`,
+        `${API_URL}/conversations/${active.id}/attachments/${file.id}`,
         target,
         { headers: { Authorization: `Bearer ${token}` } }
       );
       if (result.status < 200 || result.status >= 300) throw new Error("تعذر تنزيل المرفق");
       if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(result.uri, { mimeType: file.mimeType, dialogTitle: file.originalName });
       else setError("تم تنزيل الملف، لكن المشاركة غير متاحة على هذا الجهاز.");
-    } catch (e) { setError(e instanceof Error ? e.message : "فشل تنزيل الملف"); }
+    } catch (e) { setError(errorMessage(e, "فشل تنزيل الملف")); }
     finally { setBusy(false); }
   }
 
@@ -367,12 +376,10 @@ export default function App() {
       const form = new FormData();
       form.append("file", { uri: file.uri, name: file.name, type: file.mimeType || "application/octet-stream" } as any);
       setBusy(true); setError("");
-      const response = await fetch(`${API}/conversations/${active.id}/attachments`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.message || "تعذر رفع الملف");
+      const result = await api<{ message: Message; attachment: Attachment }>(`/conversations/${active.id}/attachments`, token, { method: "POST", body: form });
       setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, { ...result.message, attachment: result.attachment }]);
       await loadConversations();
-    } catch (e) { setError(e instanceof Error ? e.message : "فشل إرفاق الملف"); }
+    } catch (e) { setError(errorMessage(e, "فشل إرفاق الملف")); }
     finally { setBusy(false); }
   }
 
@@ -393,15 +400,26 @@ export default function App() {
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="light-content" backgroundColor="#080d12" />
-      {!token || !me ? (
+      {restoring || (token && !me) ? (
+        <View style={[styles.center, { alignItems: "center" }]}>
+          <Text style={styles.brand}>WASL<Text style={styles.dot}>.</Text></Text>
+          {error ? (
+            <>
+              <Text style={[styles.muted, { marginTop: 18 }]}>{error}</Text>
+              <Pressable style={[styles.primary, { paddingHorizontal: 32 }]} onPress={() => { setError(""); setConnectAttempt(value => value + 1); }}><Text style={styles.primaryText}>إعادة المحاولة</Text></Pressable>
+              <Pressable style={{ padding: 16 }} onPress={() => { setError(""); void logout(); }}><Text style={styles.logout}>تسجيل الخروج</Text></Pressable>
+            </>
+          ) : <ActivityIndicator color="#25dfcf" style={{ marginTop: 24 }} />}
+        </View>
+      ) : !token || !me ? (
         <KeyboardAvoidingView style={styles.center} behavior={Platform.OS === "ios" ? "padding" : undefined}>
           <View style={styles.authCard}>
             <View style={styles.logo}><Text style={styles.logoText}>W</Text></View>
             <Text style={styles.brand}>WASL<Text style={styles.dot}>.</Text></Text>
             <Text style={styles.muted}>مساحتك الخاصة للتواصل</Text>
             <View style={styles.tabs}>
-              <Pressable onPress={() => setMode("login")} style={[styles.tab, mode === "login" && styles.tabActive]}><Text style={styles.tabText}>دخول</Text></Pressable>
-              <Pressable onPress={() => setMode("register")} style={[styles.tab, mode === "register" && styles.tabActive]}><Text style={styles.tabText}>حساب جديد</Text></Pressable>
+              <Pressable onPress={() => { setMode("login"); setError(""); }} style={[styles.tab, mode === "login" && styles.tabActive]}><Text style={styles.tabText}>دخول</Text></Pressable>
+              <Pressable onPress={() => { setMode("register"); setError(""); }} style={[styles.tab, mode === "register" && styles.tabActive]}><Text style={styles.tabText}>حساب جديد</Text></Pressable>
             </View>
             <ScrollView keyboardShouldPersistTaps="handled">
               {mode === "register" && <TextInput value={displayName} onChangeText={setDisplayName} placeholder="الاسم الظاهر" placeholderTextColor="#71858e" style={styles.input} />}
@@ -463,7 +481,7 @@ export default function App() {
                   {!item.isCurrent && <Pressable onPress={() => revokeDeviceSession(item.id)}><Text style={styles.logout}>إنهاء</Text></Pressable>}
                 </View>)}
                 <Text style={styles.sectionTitle}>المحظورون</Text>
-                {blockedUsers.map(item => <View key={item.blocked.waslId} style={styles.blockedRow}><Text style={styles.preview}>{item.blocked.profile?.displayName || item.blocked.waslId}</Text><Pressable onPress={async () => { await api("/safety/blocks/" + item.blocked.waslId, token, { method: "DELETE" }); await loadSafety(); }}><Text style={styles.safetyText}>إلغاء الحظر</Text></Pressable></View>)}
+                {blockedUsers.map(item => <View key={item.blocked.waslId} style={styles.blockedRow}><Text style={styles.preview}>{item.blocked.profile?.displayName || item.blocked.waslId}</Text><Pressable onPress={() => unblockUser(item.blocked.waslId)}><Text style={styles.safetyText}>إلغاء الحظر</Text></Pressable></View>)}
                 {!blockedUsers.length && <Text style={styles.preview}>لا يوجد محظورون.</Text>}
               </View>}
               <Text style={styles.sectionTitle}>المحادثات</Text>
@@ -477,7 +495,7 @@ export default function App() {
                     <View style={styles.avatar}><Text style={styles.avatarText}>{(item.peer?.profile?.displayName || item.peer?.waslId || "W").slice(0,1)}</Text></View>
                     <View style={styles.conversationBody}>
                       <Text style={styles.conversationName}>{item.peer?.profile?.displayName || item.peer?.waslId || "محادثة"}</Text>
-                      <Text numberOfLines={1} style={styles.preview}>{item.lastMessage?.body || "ابدأ المحادثة الآن"}</Text>
+                      <Text numberOfLines={1} style={styles.preview}>{item.lastMessage?.body === ATTACHMENT_BODY ? "📎 مرفق" : item.lastMessage?.body || "ابدأ المحادثة الآن"}</Text>
                     </View>
                   </Pressable>
                 )}
@@ -500,7 +518,7 @@ export default function App() {
                 renderItem={({ item }) => (
                   <View style={[styles.messageRow, item.senderId === me.id ? styles.mine : styles.theirs]}>
                     <View style={[styles.bubble, item.senderId === me.id ? styles.mineBubble : styles.theirBubble]}>
-                      {item.body !== "[attachment]" && <Text style={styles.messageText}>{item.body}</Text>}
+                      {item.body !== ATTACHMENT_BODY && <Text style={styles.messageText}>{item.body}</Text>}
                       {(item.attachments || (item.attachment ? [item.attachment] : [])).map(file => <Pressable key={file.id} disabled={busy} onPress={() => downloadAttachment(file)}><Text style={styles.attachmentText}>📎 {file.originalName} · {(file.size / 1024).toFixed(1)} KB · تنزيل</Text></Pressable>)}
                       <Text style={styles.messageTime}>{new Date(item.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}{item.senderId === me.id && readAtByConversation[active.id] && new Date(readAtByConversation[active.id]).getTime() >= new Date(item.createdAt).getTime() ? " · تمت القراءة" : ""}</Text>
                     </View>

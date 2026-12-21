@@ -1,0 +1,87 @@
+import { API_URL } from "./config";
+
+const TIMEOUT_MS = 20_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
+
+/** status 0 means that no response arrived from the server. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+    // Babel compiles classes for Hermes, where extending Error can lose the prototype.
+    Object.setPrototypeOf(this, ApiError.prototype);
+  }
+}
+
+export const isSessionExpired = (error: unknown) => error instanceof ApiError && error.status === 401;
+
+export const errorMessage = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message ? error.message : fallback;
+
+const KNOWN_MESSAGES: Record<string, string> = {
+  "An account with this email already exists.": "هذا البريد مسجّل مسبقاً. جرّب تسجيل الدخول.",
+  "This account identifier is already in use.": "هذا البريد مسجّل مسبقاً. جرّب تسجيل الدخول.",
+  "Email or password is incorrect.": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+  "Session is invalid or expired.": "انتهت الجلسة. سجّل الدخول من جديد.",
+  "This username is already taken.": "اسم المستخدم محجوز. اختر اسماً آخر.",
+  "WASL ID was not found.": "لم يتم العثور على معرّف WASL هذا.",
+  "You cannot start a direct conversation with yourself.": "لا يمكنك بدء محادثة مع نفسك.",
+  "Conversation not found.": "المحادثة غير متاحة.",
+  "Message not found.": "الرسالة غير موجودة.",
+  "User is already blocked.": "المستخدم محظور مسبقاً.",
+  "You have already reported this user recently.": "لقد أبلغت عن هذا المستخدم مؤخراً.",
+  "Only JPEG, PNG, WebP images and PDF documents are supported.": "الملفات المدعومة: صور JPEG وPNG وWebP وملفات PDF.",
+};
+
+const INVALID_FIELDS: [RegExp, string][] = [
+  [/^email /, "البريد الإلكتروني غير صحيح."],
+  [/^password /, "كلمة المرور يجب أن تكون بين 10 و128 حرفاً."],
+  [/^displayName /, "الاسم الظاهر يجب أن يكون بين حرفين و60 حرفاً."],
+  [/^username /, "اسم المستخدم: 3 إلى 24 حرفاً إنجليزياً أو رقماً أو _."],
+  [/^targetWaslId /, "معرّف WASL غير صحيح. الشكل: WASL-XXXXXXXXXXXX"],
+];
+
+function describeFailure(status: number, raw: unknown): string {
+  const messages = (Array.isArray(raw) ? raw : [raw]).filter((item): item is string => typeof item === "string");
+  if (status === 429) return "محاولات كثيرة. انتظر دقيقة ثم حاول مجدداً.";
+  if (status === 413) return "الملف كبير. الحد الأقصى 10 ميغابايت.";
+  if (status >= 500) return "الخادم غير متاح حالياً. حاول بعد قليل.";
+  for (const message of messages) {
+    if (KNOWN_MESSAGES[message]) return KNOWN_MESSAGES[message];
+    const invalid = INVALID_FIELDS.find(([pattern]) => pattern.test(message));
+    if (invalid) return invalid[1];
+  }
+  return "تعذّر تنفيذ الطلب.";
+}
+
+export async function api<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
+  if (!API_URL) throw new ApiError("هذه النسخة غير مربوطة بخادم WASL.", 0);
+  const isForm = init.body instanceof FormData;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), isForm ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS);
+  try {
+    const response = await fetch(`${API_URL}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        Accept: "application/json",
+        // For forms, fetch adds the Content-Type itself because it includes the boundary.
+        ...(init.body && !isForm ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    const text = await response.text();
+    let data: any = {};
+    let isJson = true;
+    try { data = text ? JSON.parse(text) : {}; } catch { isJson = false; }
+    if (!response.ok) throw new ApiError(describeFailure(response.status, data?.message), response.status);
+    if (!isJson) throw new ApiError("ردّ غير متوقع من الخادم.", response.status);
+    return data as T;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (controller.signal.aborted) throw new ApiError("الخادم تأخر بالرد. تحقق من الإنترنت وحاول مجدداً.", 0);
+    throw new ApiError("تعذّر الاتصال بالخادم. تحقق من الإنترنت وحاول مجدداً.", 0);
+  } finally {
+    clearTimeout(timer);
+  }
+}

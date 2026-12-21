@@ -2,13 +2,15 @@
   "name": "@wasl/mobile",
   "version": "0.1.0",
   "private": true,
-  "main": "node_modules/expo/AppEntry.js",
+  "main": "index.js",
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:api-url": "node scripts/check-api-url.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "expo": "~52.0.0",
