@@ -1,0 +1,69 @@
+# WASL as its own Coolify project on the shared server.
+# No host ports and no fixed container names: nothing here can collide with the other projects.
+# Coolify's proxy provides HTTPS. Coolify generates SERVICE_PASSWORD_WASLDB; it is never in Git.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  wasl-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: wasl
+      POSTGRES_USER: wasl
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_WASLDB}
+    volumes: ["wasl-postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wasl -d wasl"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+    logging: *logging
+
+  wasl-migrate:
+    build: { context: ., dockerfile: deploy/api.Dockerfile, target: migrate }
+    environment:
+      DATABASE_URL: postgresql://wasl:${SERVICE_PASSWORD_WASLDB}@wasl-db:5432/wasl?schema=public
+    depends_on: { wasl-db: { condition: service_healthy } }
+    restart: "no"
+    exclude_from_hc: true
+    mem_limit: 512m
+    logging: *logging
+
+  wasl-api:
+    build: { context: ., dockerfile: deploy/api.Dockerfile, target: runtime }
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: postgresql://wasl:${SERVICE_PASSWORD_WASLDB}@wasl-db:5432/wasl?schema=public
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      TRUST_PROXY_HOPS: "1"
+    expose: ["4000"]
+    volumes: ["wasl-media:/var/lib/wasl/media"]
+    depends_on:
+      wasl-db: { condition: service_healthy }
+      wasl-migrate: { condition: service_completed_successfully }
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 512m
+    logging: *logging
+
+  wasl-backup:
+    build: { context: deploy/backup }
+    restart: unless-stopped
+    environment:
+      PGHOST: wasl-db
+      PGUSER: wasl
+      PGDATABASE: wasl
+      PGPASSWORD: ${SERVICE_PASSWORD_WASLDB}
+    volumes: ["wasl-media:/media", "wasl-backups:/backups"]
+    depends_on: { wasl-api: { condition: service_healthy } }
+    mem_limit: 256m
+    logging: *logging
+
+volumes:
+  wasl-postgres:
+  wasl-media:
+  wasl-backups:

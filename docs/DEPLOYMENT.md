@@ -1,46 +1,26 @@
 # WASL production deployment
 
+WASL is its own Coolify project on the existing Hetzner server. It has its own containers, database, volumes
+and password, publishes no host ports, and has memory limits so it cannot starve the other projects.
+
 ```
-Android app ──HTTPS/WSS──> Caddy :443 ──> API :4000 ──> PostgreSQL 16
-                           (public)       (Docker only)  (internal network only)
-```
-
-One dedicated Ubuntu LTS server. Never install WASL on a server that belongs to another project.
-Redis is not deployed because the code does not use it. Run a single API instance: media is on local disk
-and Socket.IO has no shared adapter.
-
-## First deployment
-
-1. Create the server with an SSH key and Hetzner backups enabled. In the Hetzner firewall allow TCP 22, 80, 443 and UDP 443.
-2. Point an `A` record for the API domain at the server.
-3. On the server, as root:
-
-```bash
-git clone --branch <branch> https://github.com/animosalaya-maker/WhatsApp.git /opt/wasl
-cd /opt/wasl/deploy
-./server-setup.sh
-./init-env.sh <api domain>
-./deploy.sh
+Android app ──HTTPS/WSS──> Coolify proxy ──> wasl-api :4000 ──> wasl-db (PostgreSQL 16)
 ```
 
-4. Check `https://<api domain>/api/health/ready`.
-5. In GitHub set the repository variable `WASL_API_URL` to `https://<api domain>/api` and run the **WASL Android APK** workflow.
+## Setup in Coolify
 
-## Updates
+1. New project `wasl`. Never add WASL to another project's environment.
+2. New resource from the public repository `animosalaya-maker/WhatsApp`; build pack **Docker Compose**,
+   base directory `/`, compose file `/docker-compose.coolify.yml`.
+3. Set the domain of `wasl-api` to `https://<api domain>:4000` (4000 is the container port; the public address has no port).
+   Leave the other services without a domain.
+4. Point an `A` record for the API domain at the server, deploy, and check `https://<api domain>/api/health/ready`.
+5. In GitHub set the repository variable `WASL_API_URL` to `https://<api domain>/api`, then run **WASL Android APK**.
 
-`git pull --ff-only && ./deploy.sh`. It backs up, builds, migrates, then replaces the API.
-
-## Secrets
-
-`deploy/.env` is generated on the server, has mode 600 and is ignored by Git. The API address is not a secret.
+Coolify generates `SERVICE_PASSWORD_WASLDB`. Never copy it into Git or a chat.
 
 ## Backups
 
-`backup.sh` runs nightly into `/var/backups/wasl` and keeps 14 days (database and media). These copies are on
-the same disk, so Hetzner server backups must also be enabled. `restore.sh <directory> --yes` replaces current data.
-CI performs a real backup and restore on every pull request update.
-
-## Health
-
-- `/api/health`: the process answers.
-- `/api/health/ready`: PostgreSQL answers too. Used by Docker.
+`wasl-backup` stores the database and media in the `wasl-backups` volume at start and then daily, and keeps 14 days.
+Those copies are on the same server. In the `wasl-backup` terminal, `restore.sh <name> --yes` replaces current data.
+CI performs a real backup and restore.

@@ -1,4 +1,4 @@
 # CI only: exposes the API on loopback for the end-to-end test.
 services:
-  api:
+  wasl-api:
     ports: ["127.0.0.1:4000:4000"]

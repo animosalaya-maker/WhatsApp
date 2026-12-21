@@ -26,4 +26,4 @@ Set `NEXT_PUBLIC_API_URL` to the public API origin when the web client is hosted
 Never commit real credentials or session tokens.
 
 ## Hosting
-Production runs on its own Hetzner server, separate from every other project. See `docs/DEPLOYMENT.md`.
+Production runs as a separate Coolify project on the existing Hetzner server. See `docs/DEPLOYMENT.md`.
