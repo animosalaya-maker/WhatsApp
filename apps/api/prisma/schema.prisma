@@ -82,7 +82,7 @@ model Session {
   userId      String        @map("user_id")
   deviceName  String?       @map("device_name")
   deviceType  String?       @map("device_type")
-  refreshHash String        @map("refresh_hash")
+  refreshHash String        @unique @map("refresh_hash")
   status      SessionStatus @default(ACTIVE)
   lastSeenAt  DateTime      @default(now()) @map("last_seen_at")
   expiresAt   DateTime      @map("expires_at")

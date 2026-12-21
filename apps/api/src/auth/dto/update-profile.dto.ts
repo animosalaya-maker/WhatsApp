@@ -1,7 +1,9 @@
 import { IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
+import { Trim } from "../../common/trim.decorator";
 
 export class UpdateProfileDto {
   @IsOptional()
+  @Trim()
   @IsString()
   @MinLength(2)
   @MaxLength(60)

@@ -12,6 +12,8 @@ import { LoginDto } from "./dto/login.dto";
 
 const scryptAsync = promisify(scrypt);
 const SESSION_DAYS = 30;
+// Verified when the email is unknown, so response time does not reveal which emails are registered.
+const UNKNOWN_ACCOUNT_HASH = `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`;
 
 @Injectable()
 export class AuthService {
@@ -70,7 +72,8 @@ export class AuthService {
       where: { provider_providerAccountId: { provider: AccountProvider.EMAIL, providerAccountId: email } },
       include: { user: { include: { profile: true } } },
     });
-    if (!account?.passwordHash || !(await this.verifyPassword(dto.password, account.passwordHash))) {
+    const passwordMatches = await this.verifyPassword(dto.password, account?.passwordHash ?? UNKNOWN_ACCOUNT_HASH);
+    if (!account?.passwordHash || !passwordMatches) {
       throw new UnauthorizedException("Email or password is incorrect.");
     }
 

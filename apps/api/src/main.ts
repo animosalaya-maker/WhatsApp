@@ -1,11 +1,17 @@
 import "reflect-metadata";
 import { ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import helmet from "helmet";
 import { AppModule } from "./app.module";
+import { assertProductionConfig, trustedProxyHops } from "./config";
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  assertProductionConfig();
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // Rate limits are per client IP, so the real address must be read from the reverse proxy.
+  app.set("trust proxy", trustedProxyHops());
+  app.enableShutdownHooks();
   app.setGlobalPrefix("api");
   app.use(helmet());
 
@@ -20,7 +26,7 @@ async function bootstrap() {
       // Native mobile clients and server-to-server requests do not send Origin.
       if (!origin || process.env.NODE_ENV !== "production") return callback(null, true);
       if (allowedOrigins.includes(origin)) return callback(null, true);
-      return callback(new Error("Origin is not allowed by CORS"));
+      return callback(null, false);
     },
   });
 

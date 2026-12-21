@@ -97,7 +97,7 @@ export class MessagingController {
     await mkdir(root, { recursive: true, mode: 0o750 });
     await writeFile(destination, file.buffer, { flag: "wx", mode: 0o640 });
     try {
-      const originalName = basename(String(file.originalname || "file")).replace(/[\\u0000-\\u001f\\u007f]/g, "").slice(0, 255) || "file";
+      const originalName = basename(String(file.originalname || "file")).replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 255) || "file";
       const sha256 = createHash("sha256").update(file.buffer).digest("hex");
       const result = await this.prisma.$transaction(async (tx: any) => {
         const message = await tx.message.create({

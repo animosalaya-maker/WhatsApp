@@ -1,6 +1,8 @@
 import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from "class-validator";
+import { Trim } from "../../common/trim.decorator";
 
 export class LoginDto {
+  @Trim()
   @IsEmail()
   email!: string;
 
