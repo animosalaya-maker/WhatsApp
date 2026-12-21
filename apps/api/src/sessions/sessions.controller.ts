@@ -1,12 +1,13 @@
 import { Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, UseGuards } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { SessionAuthGuard } from "../auth/session-auth.guard";
+import { MessagingGateway } from "../messaging/messaging.gateway";
 import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
 
 @Controller("sessions")
 @UseGuards(SessionAuthGuard)
 export class SessionsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly gateway: MessagingGateway) {}
 
   @Get()
   async list(@CurrentSession() current: WaslSession) {
@@ -25,6 +26,7 @@ export class SessionsController {
       where: { id: current.id },
       data: { status: "REVOKED", revokedAt: new Date() },
     });
+    this.gateway.disconnectSession(current.id);
   }
 
   @Delete(":id")
@@ -39,5 +41,6 @@ export class SessionsController {
       where: { id: target.id },
       data: { status: "REVOKED", revokedAt: new Date() },
     });
+    this.gateway.disconnectSession(target.id);
   }
 }

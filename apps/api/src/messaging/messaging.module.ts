@@ -6,5 +6,6 @@ import { MessagingGateway } from "./messaging.gateway";
 @Module({
   controllers: [MessagingController],
   providers: [SessionAuthGuard, MessagingGateway],
+  exports: [MessagingGateway],
 })
 export class MessagingModule {}

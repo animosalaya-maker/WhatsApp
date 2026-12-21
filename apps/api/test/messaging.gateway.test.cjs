@@ -70,15 +70,25 @@ test("WebSocket message send persists before broadcasting to the conversation ro
   const message = { id: "message_1", conversationId: "conversation_1", senderId: "user_1", body: "hello" };
   const gateway = new MessagingGateway({
     session: { findFirst: async () => ({ id: "session_1", userId: "user_1" }) },
-    conversationParticipant: { findUnique: async () => ({ id: "membership_1" }) },
+    conversationParticipant: {
+      findUnique: async () => ({ id: "membership_1" }),
+      findMany: async () => [{ userId: "user_1" }, { userId: "user_2" }],
+    },
+    userBlock: { findFirst: async () => null },
     message: { create: async () => { events.push("persist"); return message; } },
     conversation: { update: async () => { events.push("update"); } },
   });
-  gateway.server = { to: (room) => ({ emit: (event, payload) => { events.push("broadcast"); assert.equal(room, "conversation:conversation_1"); assert.equal(event, "message:new"); assert.equal(payload, message); } }) };
+  gateway.server = { to: (room) => ({ emit: (event, payload) => { events.push({ room, event, payload }); } }) };
   const result = await gateway.sendMessage(socket(), { conversationId: "conversation_1", body: " hello " });
   assert.equal(result.ok, true);
   assert.equal(result.message, message);
-  assert.deepEqual(events, ["persist", "update", "broadcast"]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, [
+    "persist",
+    "update",
+    { room: "conversation:conversation_1", event: "message:new", payload: message },
+    { room: ["user:user_1", "user:user_2"], event: "conversation:activity", payload: { conversationId: "conversation_1" } },
+  ]);
 });
 
 
@@ -134,4 +144,22 @@ test("read receipts reject users who are not conversation members", async () => 
   const result = await gateway.markRead(socket("intruder"), { conversationId: "private_conversation" });
   assert.deepEqual(result, { ok: false, code: "NOT_FOUND" });
   assert.equal(updated, false);
+});
+
+test("WebSocket message send is rate limited per connection", async () => {
+  let created = 0;
+  const gateway = new MessagingGateway({
+    session: { findFirst: async () => ({ id: "session_1", userId: "user_1" }) },
+    conversationParticipant: { findUnique: async () => ({ id: "m" }), findMany: async () => [] },
+    userBlock: { findFirst: async () => null },
+    message: { create: async () => ({ id: `message_${++created}` }) },
+    conversation: { update: async () => undefined },
+  });
+  gateway.server = { to: () => ({ emit: () => undefined }) };
+  const client = socket();
+  for (let i = 0; i < 60; i += 1) {
+    assert.equal((await gateway.sendMessage(client, { conversationId: "c", body: "x" })).ok, true);
+  }
+  assert.deepEqual(await gateway.sendMessage(client, { conversationId: "c", body: "x" }), { ok: false, code: "RATE_LIMITED" });
+  assert.equal(created, 60);
 });

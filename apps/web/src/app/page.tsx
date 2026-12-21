@@ -111,6 +111,7 @@ export default function Home() {
       setMessages(current => current.map(item => item.id === payload.id ? { ...item, body: "This message was deleted.", deletedAt: payload.deletedAt, attachments: [], attachment: undefined } : item));
       loadConversations().catch(() => undefined);
     });
+    socket.on("conversation:activity", () => { loadConversations().catch(() => undefined); });
     socket.on("typing:started", (payload) => { if (payload.conversationId === active?.id) setTyping(true); });
     socket.on("typing:stopped", (payload) => { if (payload.conversationId === active?.id) setTyping(false); });
     return () => { socketReadyRef.current = false; socket.disconnect(); socketRef.current = null; };
