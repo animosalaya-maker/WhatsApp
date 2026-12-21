@@ -28,7 +28,6 @@ services:
       DATABASE_URL: postgresql://wasl:${SERVICE_PASSWORD_WASLDB}@wasl-db:5432/wasl?schema=public
     depends_on: { wasl-db: { condition: service_healthy } }
     restart: "no"
-    exclude_from_hc: true
     mem_limit: 512m
     logging: *logging
 
