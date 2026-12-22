@@ -21,7 +21,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: (token: string) => Prom
   async function submit() {
     if (busy) return;
     if (mode === "register" && displayName.trim().length < 2) return setError("اكتب الاسم الظاهر (حرفان على الأقل).");
-    if (mode === "register" && !isUsername(username)) return setError("اختر معرّفاً شخصياً من 3 إلى 24 حرفاً إنجليزياً أو رقماً.");
+    if (mode === "register" && !isUsername(username)) return setError("اختر معرّفاً شخصياً من 5 إلى 24 حرفاً إنجليزياً أو رقماً.");
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError("اكتب بريداً إلكترونياً صحيحاً.");
     if (password.length < 10) return setError("كلمة المرور يجب أن تكون 10 أحرف على الأقل.");
     setBusy(true); setError("");

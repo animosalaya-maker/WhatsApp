@@ -6,6 +6,7 @@ import {
 import { AccountProvider, Prisma } from "@prisma/client";
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { isReservedUsername } from "../common/reserved-usernames";
 import { PrismaService } from "../prisma/prisma.service";
 import { RegisterDto } from "./dto/register.dto";
 import { LoginDto } from "./dto/login.dto";
@@ -71,6 +72,7 @@ export class AuthService {
   }
 
   async isUsernameAvailable(username: string) {
+    if (isReservedUsername(username)) return false;
     return !(await this.prisma.profile.findUnique({ where: { username }, select: { id: true } }));
   }
 

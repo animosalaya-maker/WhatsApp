@@ -64,7 +64,12 @@ test("WASL API end to end", async (t) => {
     const taken = await signUp(1, `@Alice_${run}`);
     assert.equal(taken.status, 409);
     assert.equal(taken.data.message, "This username is already taken.");
-    for (const bad of ["ab", "has space", "اسم", "admin"]) assert.equal((await signUp(2, bad)).status, 400, bad);
+    for (const bad of ["ab", "abcd", "has space", "اسم"]) assert.equal((await signUp(2, bad)).status, 400, bad);
+    for (const reserved of ["admin", "facebook_help", "Cristiano_Ronaldo", "inst4gram", "messi10", "12345"]) {
+      assert.equal(await available(reserved), false, reserved);
+      assert.equal((await signUp(2, reserved)).status, 409, reserved);
+      assert.equal((await call("/me/profile", { method: "PATCH", token: bob.token, body: { username: reserved } })).status, 409, reserved);
+    }
     const race = await Promise.all([signUp(3, `race_${run}`), signUp(4, `race_${run}`)]);
     assert.deepEqual(race.map((r) => r.status).sort(), [201, 409]);
     const rename = (username) => call("/me/profile", { method: "PATCH", token: bob.token, body: { username } });

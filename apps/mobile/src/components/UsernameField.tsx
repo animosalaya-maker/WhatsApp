@@ -23,10 +23,10 @@ export function UsernameField({ value, onChange, current }: { value: string; onC
 
   const known = taken?.name === value ? taken : null;
   const [hint, color] = !value ? ["بهذا الاسم يجدك أصدقاؤك، ولا يتكرر عند أحد.", colors.muted]
-    : !valid ? ["من 3 إلى 24: أحرف إنجليزية أو أرقام أو _", colors.danger]
+    : !valid ? ["غير متوفر. من 5 إلى 24: أحرف إنجليزية أو أرقام أو _", colors.danger]
     : value === current ? ["هذا معرّفك الحالي.", colors.muted]
     : !known ? ["…", colors.muted]
-    : known.taken ? ["هذا الاسم مأخوذ. اختر اسماً آخر.", colors.danger] : ["✓ الاسم متاح", colors.accent];
+    : known.taken ? ["غير متوفر. اختر اسماً آخر.", colors.danger] : ["✓ الاسم متاح", colors.accent];
 
   return (
     <View style={{ gap: 4 }}>

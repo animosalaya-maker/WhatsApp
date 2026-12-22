@@ -3,6 +3,7 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import { randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { isReservedUsername } from "../common/reserved-usernames";
 import { detectImage } from "../common/file-type";
 import { profileMediaRoot } from "./profile-media.controller";
 import { Prisma } from "@prisma/client";
@@ -60,6 +61,11 @@ export class ProfileController {
 
   @Patch("profile")
   async updateProfile(@CurrentSession() session: WaslSession, @Body() dto: UpdateProfileDto) {
+    if (dto.username && isReservedUsername(dto.username)) {
+      const current = await this.prisma.profile.findUnique({ where: { userId: session.userId }, select: { username: true } });
+      // Someone who already has the name can still edit the rest of the profile.
+      if (current?.username !== dto.username) throw new ConflictException("This username is already taken.");
+    }
     try {
       return await this.prisma.profile.update({
         where: { userId: session.userId },

@@ -21,5 +21,5 @@ export const peerName = (conversation: Conversation) => conversation.peer?.profi
 /** Isolated left-to-right, so the @ stays in front inside Arabic text. */
 export const handle = (username: string) => `\u2066@${username}\u2069`;
 export const cleanUsername = (value: string) => value.trim().replace(/^@/, "").toLowerCase();
-export const isUsername = (value: string) => /^[a-z0-9_]{3,24}$/.test(value);
+export const isUsername = (value: string) => /^[a-z0-9_]{5,24}$/.test(value);
 export const inviteText = (username: string) => `راسلني على وصل. معرّفي: @${username}`;

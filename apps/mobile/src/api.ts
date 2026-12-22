@@ -23,8 +23,7 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "This account identifier is already in use.": "هذا البريد مسجّل مسبقاً. جرّب تسجيل الدخول.",
   "Email or password is incorrect.": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
   "Session is invalid or expired.": "انتهت الجلسة. سجّل الدخول من جديد.",
-  "This username is already taken.": "اسم المستخدم محجوز. اختر اسماً آخر.",
-  "This username is reserved.": "هذا الاسم محجوز. اختر اسماً آخر.",
+  "This username is already taken.": "المعرّف غير متوفر. اختر اسماً آخر.",
   "Username was not found.": "لا يوجد مستخدم بهذا المعرّف.",
   "WASL ID was not found.": "لم يتم العثور على معرّف WASL هذا.",
   "You cannot start a direct conversation with yourself.": "لا يمكنك بدء محادثة مع نفسك.",
@@ -40,7 +39,7 @@ const INVALID_FIELDS: [RegExp, string][] = [
   [/^email /, "البريد الإلكتروني غير صحيح."],
   [/^password /, "كلمة المرور يجب أن تكون بين 10 و128 حرفاً."],
   [/^displayName /, "الاسم الظاهر يجب أن يكون بين حرفين و60 حرفاً."],
-  [/^username /, "اسم المستخدم: 3 إلى 24 حرفاً إنجليزياً أو رقماً أو _."],
+  [/^username /, "المعرّف غير متوفر: من 5 إلى 24 حرفاً إنجليزياً أو رقماً أو _."],
   [/^targetWaslId /, "معرّف WASL غير صحيح. الشكل: WASL-XXXXXXXXXXXX"],
 ];
 
