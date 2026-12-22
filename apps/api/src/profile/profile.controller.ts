@@ -1,4 +1,10 @@
-import { Body, Controller, Get, Patch, UseGuards, ConflictException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Param, Patch, Post, UploadedFile, UseGuards, UseInterceptors, ConflictException, NotFoundException } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { randomUUID } from "node:crypto";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { detectImage } from "../common/file-type";
+import { profileMediaRoot } from "./profile-media.controller";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { SessionAuthGuard } from "../auth/session-auth.guard";
@@ -25,6 +31,33 @@ export class ProfileController {
     return user;
   }
 
+  @Post("images/:kind")
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  async uploadImage(@CurrentSession() session: WaslSession, @Param("kind") kind: string, @UploadedFile() file?: any) {
+    if (kind !== "avatar" && kind !== "cover") throw new NotFoundException("Unknown image kind.");
+    const column = kind === "avatar" ? "avatarUrl" : "coverUrl";
+    const detected = Buffer.isBuffer(file?.buffer) ? detectImage(file.buffer) : null;
+    if (!detected) throw new BadRequestException("Only JPEG, PNG and WebP images are supported.");
+    const root = profileMediaRoot();
+    const key = `${randomUUID()}.${detected.extension}`;
+    await mkdir(root, { recursive: true, mode: 0o750 });
+    await writeFile(join(root, key), file.buffer, { flag: "wx", mode: 0o640 });
+    const previous = await this.prisma.profile.findUnique({ where: { userId: session.userId }, select: { avatarUrl: true, coverUrl: true } });
+    try {
+      const profile = await this.prisma.profile.update({
+        where: { userId: session.userId },
+        data: { [column]: `/media/profile/${key}` },
+        select: { displayName: true, username: true, bio: true, avatarUrl: true, coverUrl: true },
+      });
+      const old = previous?.[column];
+      if (old?.startsWith("/media/profile/")) await unlink(join(root, basename(old))).catch(() => undefined);
+      return profile;
+    } catch (error) {
+      await unlink(join(root, key)).catch(() => undefined);
+      throw error;
+    }
+  }
+
   @Patch("profile")
   async updateProfile(@CurrentSession() session: WaslSession, @Body() dto: UpdateProfileDto) {
     try {
@@ -34,8 +67,6 @@ export class ProfileController {
           ...(dto.displayName !== undefined ? { displayName: dto.displayName.trim() } : {}),
           ...(dto.username !== undefined ? { username: dto.username === null ? null : dto.username.toLowerCase() } : {}),
           ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
-          ...(dto.avatarUrl !== undefined ? { avatarUrl: dto.avatarUrl } : {}),
-          ...(dto.coverUrl !== undefined ? { coverUrl: dto.coverUrl } : {}),
         },
         select: { displayName: true, username: true, bio: true, avatarUrl: true, coverUrl: true },
       });

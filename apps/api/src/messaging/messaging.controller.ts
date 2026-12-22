@@ -10,7 +10,11 @@ import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
 import { CreateDirectDto } from "./dto/create-direct.dto";
 import { SendMessageDto } from "./dto/send-message.dto";
 import { EditMessageDto } from "./dto/edit-message.dto";
+import { ConversationPreferencesDto } from "./dto/conversation-preferences.dto";
 import { MessagingGateway } from "./messaging.gateway";
+import { detectImage, detectVoice } from "../common/file-type";
+
+const MAX_VOICE_MS = 15 * 60_000;
 
 @Controller("conversations")
 @UseGuards(SessionAuthGuard)
@@ -58,26 +62,77 @@ export class MessagingController {
       orderBy: { updatedAt: "desc" },
       include: {
         participants: {
-          where: { userId: { not: session.userId } },
           select: {
+            userId: true,
+            favorite: true,
+            lastReadAt: true,
             user: {
               select: {
                 waslId: true,
                 profile: { select: { displayName: true, username: true, avatarUrl: true } },
-                privacy: { select: { profileVisibility: true } },
+                privacy: { select: { profileVisibility: true, readReceipts: true } },
               },
             },
           },
         },
-        messages: { where: { deletedAt: null }, orderBy: { createdAt: "desc" }, take: 1,
-          select: { id: true, body: true, senderId: true, createdAt: true } },
+        messages: { where: { deletedAt: null }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1,
+          select: { id: true, body: true, senderId: true, createdAt: true,
+            attachments: { select: { id: true, originalName: true, mimeType: true, size: true, durationMs: true } } } },
       },
     });
-    return rows.map(({ participants, messages, ...conversation }) => ({
-      ...conversation,
-      peer: participants[0]?.user ? { ...participants[0].user, profile: participants[0].user.privacy?.profileVisibility === "NOBODY" ? null : participants[0].user.profile, privacy: undefined } : null,
-      lastMessage: messages[0] ?? null,
-    }));
+    const unread = await this.prisma.$queryRaw<{ conversationId: string; count: number }[]>`
+      SELECT m.conversation_id AS "conversationId", COUNT(*)::int AS "count"
+      FROM messages m
+      JOIN conversation_participants p ON p.conversation_id = m.conversation_id AND p.user_id = ${session.userId}
+      WHERE m.sender_id <> ${session.userId} AND m.deleted_at IS NULL
+        AND (p.last_read_at IS NULL OR m.created_at > p.last_read_at)
+      GROUP BY m.conversation_id`;
+    const unreadByConversation = new Map(unread.map((row) => [row.conversationId, row.count]));
+    return rows.map(({ participants, messages, ...conversation }) => {
+      const mine = participants.find((participant) => participant.userId === session.userId);
+      const other = participants.find((participant) => participant.userId !== session.userId);
+      return {
+        ...conversation,
+        favorite: mine?.favorite ?? false,
+        unreadCount: unreadByConversation.get(conversation.id) ?? 0,
+        peerReadAt: other && other.user.privacy?.readReceipts !== false ? other.lastReadAt : null,
+        peer: other
+          ? { waslId: other.user.waslId, profile: other.user.privacy?.profileVisibility === "NOBODY" ? null : other.user.profile }
+          : null,
+        lastMessage: messages[0] ?? null,
+      };
+    });
+  }
+
+  @Patch(":id/preferences")
+  async updatePreferences(
+    @CurrentSession() session: WaslSession,
+    @Param("id") conversationId: string,
+    @Body() dto: ConversationPreferencesDto,
+  ) {
+    await this.assertMember(conversationId, session.userId);
+    return this.prisma.conversationParticipant.update({
+      where: { conversationId_userId: { conversationId, userId: session.userId } },
+      data: { favorite: dto.favorite },
+      select: { favorite: true },
+    });
+  }
+
+  /** People in a direct conversation count as contacts, so only NOBODY hides presence. */
+  @Get(":id/presence")
+  async presence(@CurrentSession() session: WaslSession, @Param("id") conversationId: string) {
+    await this.assertMember(conversationId, session.userId);
+    const other = await this.prisma.conversationParticipant.findFirst({
+      where: { conversationId, userId: { not: session.userId } },
+      select: { userId: true, user: { select: { privacy: { select: { lastSeenVisibility: true } } } } },
+    });
+    if (!other || other.user.privacy?.lastSeenVisibility === "NOBODY") return { online: false, lastSeenAt: null };
+    const latest = await this.prisma.session.findFirst({
+      where: { userId: other.userId },
+      orderBy: { lastSeenAt: "desc" },
+      select: { lastSeenAt: true },
+    });
+    return { online: await this.gateway.isOnline(other.userId), lastSeenAt: latest?.lastSeenAt ?? null };
   }
 
   @Post(":id/attachments")
@@ -86,11 +141,17 @@ export class MessagingController {
     @CurrentSession() session: WaslSession,
     @Param("id") conversationId: string,
     @UploadedFile() file?: any,
+    @Body("durationMs") rawDuration?: string,
   ) {
     await this.assertMember(conversationId, session.userId);
     if (!file?.buffer || !Buffer.isBuffer(file.buffer)) throw new BadRequestException("A file is required.");
-    const detected = this.detectAllowedFile(file.buffer);
-    if (!detected) throw new BadRequestException("Only JPEG, PNG, WebP images and PDF documents are supported.");
+    // A duration marks a voice message.
+    const durationMs = rawDuration === undefined ? null : Number(rawDuration);
+    if (durationMs !== null && (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > MAX_VOICE_MS)) {
+      throw new BadRequestException("Invalid voice message duration.");
+    }
+    const detected = durationMs === null ? this.detectAllowedFile(file.buffer) : detectVoice(file.buffer);
+    if (!detected) throw new BadRequestException("Only JPEG, PNG, WebP images, PDF documents and voice messages are supported.");
     const root = process.env.MEDIA_STORAGE_DIR || "/var/lib/wasl/media";
     const storageKey = `${randomUUID()}.${detected.extension}`;
     const destination = join(root, storageKey);
@@ -105,8 +166,8 @@ export class MessagingController {
           select: { id: true, conversationId: true, senderId: true, body: true, createdAt: true },
         });
         const attachment = await tx.messageAttachment.create({
-          data: { messageId: message.id, uploaderId: session.userId, storageKey, originalName, mimeType: detected.mimeType, size: file.size, sha256 },
-          select: { id: true, originalName: true, mimeType: true, size: true, sha256: true, createdAt: true },
+          data: { messageId: message.id, uploaderId: session.userId, storageKey, originalName, mimeType: detected.mimeType, size: file.size, sha256, durationMs },
+          select: { id: true, originalName: true, mimeType: true, size: true, sha256: true, durationMs: true, createdAt: true },
         });
         await tx.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
         return { message, attachment };
@@ -139,9 +200,8 @@ export class MessagingController {
   }
 
   private detectAllowedFile(buffer: Buffer): { mimeType: string; extension: string } | null {
-    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return { mimeType: "image/jpeg", extension: "jpg" };
-    if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { mimeType: "image/png", extension: "png" };
-    if (buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return { mimeType: "image/webp", extension: "webp" };
+    const image = detectImage(buffer);
+    if (image) return image;
     if (buffer.length >= 5 && buffer.toString("ascii", 0, 5) === "%PDF-") return { mimeType: "application/pdf", extension: "pdf" };
     return null;
   }
@@ -237,7 +297,7 @@ export class MessagingController {
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 51,
       select: { id: true, senderId: true, body: true, createdAt: true, editedAt: true,
-        attachments: { select: { id: true, originalName: true, mimeType: true, size: true, createdAt: true } } },
+        attachments: { select: { id: true, originalName: true, mimeType: true, size: true, durationMs: true, createdAt: true } } },
     });
     const hasMore = messages.length > 50;
     if (hasMore) messages.pop();

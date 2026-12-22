@@ -234,6 +234,10 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     this.notifyActivity(conversationId);
   }
 
+  async isOnline(userId: string): Promise<boolean> {
+    return (await this.server.in(this.userRoom(userId)).fetchSockets()).length > 0;
+  }
+
   /** Ends live connections of a revoked session; otherwise it would keep receiving messages. */
   disconnectSession(sessionId: string) {
     this.server?.in(this.sessionRoom(sessionId)).disconnectSockets(true);

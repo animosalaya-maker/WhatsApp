@@ -112,6 +112,7 @@ model ConversationParticipant {
   userId         String       @map("user_id")
   joinedAt       DateTime     @default(now()) @map("joined_at")
   lastReadAt     DateTime?    @map("last_read_at")
+  favorite       Boolean      @default(false)
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([conversationId, userId])
@@ -128,6 +129,7 @@ model MessageAttachment {
   mimeType     String   @map("mime_type")
   size         Int
   sha256       String
+  durationMs   Int?     @map("duration_ms")
   createdAt    DateTime @default(now()) @map("created_at")
   message      Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
   uploader     User     @relation("AttachmentUploader", fields: [uploaderId], references: [id], onDelete: Cascade)

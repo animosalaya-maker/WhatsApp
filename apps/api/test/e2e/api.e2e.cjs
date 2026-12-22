@@ -135,6 +135,63 @@ test("WASL API end to end", async (t) => {
     assert.equal((await call(`/conversations/${chat}/attachments`, { method: "POST", token: alice.token, body: text })).status, 400);
   });
 
+  await t.test("voice messages", async () => {
+    const voice = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypmp42"), Buffer.alloc(64)]);
+    const send = (bytes, durationMs) => {
+      const form = new FormData();
+      if (durationMs !== undefined) form.append("durationMs", String(durationMs));
+      form.append("file", new Blob([bytes], { type: "audio/mp4" }), "voice.m4a");
+      return call(`/conversations/${chat}/attachments`, { method: "POST", token: alice.token, body: form });
+    };
+    const sent = await send(voice, 3200);
+    assert.equal(sent.status, 201, JSON.stringify(sent.data));
+    assert.equal(sent.data.attachment.mimeType, "audio/mp4");
+    assert.equal(sent.data.attachment.durationMs, 3200);
+    assert.equal((await send(voice)).status, 400);
+    assert.equal((await send(voice, -1)).status, 400);
+    assert.equal((await send(Buffer.from("not audio at all"), 1000)).status, 400);
+  });
+
+  await t.test("unread count, read state, favorites and presence", async () => {
+    const mine = async (user) => (await call("/conversations", { token: user.token })).data.find((row) => row.id === chat);
+    assert.equal((await mine(alice)).unreadCount, 0);
+    assert.ok((await mine(bob)).unreadCount >= 3);
+    assert.equal((await mine(bob)).lastMessage.attachments[0].durationMs, 3200);
+    const socket = connect(bob.token);
+    sockets.push(socket);
+    await next(socket, "messaging:ready");
+    assert.equal((await socket.emitWithAck("message:read", { conversationId: chat })).ok, true);
+    assert.equal((await mine(bob)).unreadCount, 0);
+    assert.ok((await mine(alice)).peerReadAt);
+    assert.equal((await call(`/conversations/${chat}/presence`, { token: alice.token })).data.online, true);
+    await call("/safety/privacy", { method: "PATCH", token: bob.token, body: { lastSeenVisibility: "NOBODY", readReceipts: false } });
+    assert.deepEqual((await call(`/conversations/${chat}/presence`, { token: alice.token })).data, { online: false, lastSeenAt: null });
+    assert.equal((await mine(alice)).peerReadAt, null);
+    await call(`/conversations/${chat}/preferences`, { method: "PATCH", token: alice.token, body: { favorite: true } });
+    assert.equal((await mine(alice)).favorite, true);
+    assert.equal((await mine(bob)).favorite, false);
+  });
+
+  await t.test("profile pictures", async () => {
+    const upload = (bytes, kind = "avatar") => {
+      const form = new FormData();
+      form.append("file", new Blob([bytes]), "me.png");
+      return call(`/me/images/${kind}`, { method: "POST", token: alice.token, body: form });
+    };
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]);
+    const first = (await upload(png)).data.avatarUrl;
+    assert.match(first, /^\/media\/profile\/[0-9a-f-]{36}\.png$/);
+    assert.equal((await call(first, { token: bob.token })).status, 200);
+    assert.equal((await call(first)).status, 401);
+    const second = (await upload(png)).data.avatarUrl;
+    assert.equal((await call(first, { token: bob.token })).status, 404);
+    assert.equal((await call(second, { token: bob.token })).status, 200);
+    assert.ok((await upload(png, "cover")).data.coverUrl);
+    assert.equal((await upload(Buffer.from("<svg/>"))).status, 400);
+    assert.equal((await upload(png, "other")).status, 404);
+    assert.equal((await call("/me/profile", { method: "PATCH", token: alice.token, body: { avatarUrl: "https://tracker.invalid/x" } })).status, 400);
+  });
+
   await t.test("blocking stops messages", async () => {
     await call("/safety/blocks", { method: "POST", token: bob.token, body: { targetWaslId: alice.waslId } });
     assert.equal((await call(`/conversations/${chat}/messages`, { method: "POST", token: alice.token, body: { body: "x" } })).status, 404);
