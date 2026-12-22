@@ -22,6 +22,8 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "An account with this email already exists.": "هذا البريد مسجّل مسبقاً. جرّب تسجيل الدخول.",
   "This account identifier is already in use.": "هذا البريد مسجّل مسبقاً. جرّب تسجيل الدخول.",
   "Email or password is incorrect.": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+  "This email already has a password account.": "هذا البريد مسجّل بكلمة مرور. ادخل بالبريد وكلمة المرور.",
+  "Google sign-in failed.": "تعذّر الدخول عبر Google. حاول مجدداً.",
   "Session is invalid or expired.": "انتهت الجلسة. سجّل الدخول من جديد.",
   "This username is already taken.": "المعرّف غير متوفر. اختر اسماً آخر.",
   "Username was not found.": "لا يوجد مستخدم بهذا المعرّف.",

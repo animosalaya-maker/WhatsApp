@@ -6,6 +6,9 @@ on:
       api_url:
         description: "Public API address, ending in /api (default: the WASL_API_URL repository variable)"
         required: false
+      google_client_id:
+        description: "OAuth web client ID for Google sign-in (default: the WASL_GOOGLE_CLIENT_ID repository variable)"
+        required: false
   push:
     branches:
       - feature/mobile-profile-settings
@@ -20,6 +23,7 @@ permissions:
 
 env:
   EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.WASL_API_URL }}
+  EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ inputs.google_client_id || vars.WASL_GOOGLE_CLIENT_ID }}
 
 jobs:
   build-android-apk:
@@ -130,6 +134,9 @@ jobs:
           test "$(stat -c %s /tmp/bundle.js)" -gt 500000 || { echo 'JavaScript bundle is missing.'; exit 1; }
           if grep -aq 'localhost:4000' /tmp/bundle.js; then echo 'Bundle contains a localhost API address.'; exit 1; fi
           if [ -n "$EXPO_PUBLIC_API_URL" ]; then grep -aqF "${EXPO_PUBLIC_API_URL%/}" /tmp/bundle.js || { echo 'API address is not embedded.'; exit 1; }; fi
+          if [ -n "$EXPO_PUBLIC_GOOGLE_CLIENT_ID" ]; then grep -aqF "$EXPO_PUBLIC_GOOGLE_CLIENT_ID" /tmp/bundle.js || { echo "Google client ID is not embedded."; exit 1; }; fi
+          # The Android OAuth client in Google Cloud must carry this fingerprint.
+          keytool -printcert -jarfile "$apk" 2>/dev/null | grep -E "SHA1|SHA256" || "$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)" verify --print-certs "$apk" | grep SHA-1
           aapt="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)"
           "$aapt" dump badging "$apk" | grep -E '^(package|sdkVersion|targetSdkVersion|uses-permission)'
           (cd "$(dirname "$apk")" && sha256sum app-debug.apk | tee app-debug.apk.sha256)

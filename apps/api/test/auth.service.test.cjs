@@ -39,7 +39,7 @@ function makePrisma() {
 
 test("register normalizes email, creates a WASL identity and stores only a password hash", async () => {
   const { prisma, state } = makePrisma();
-  const auth = new AuthService(prisma);
+  const auth = new AuthService(prisma, {});
   const result = await auth.register({
     email: "  USER@Example.COM ",
     password: "StrongPass123!",
@@ -59,7 +59,7 @@ test("register normalizes email, creates a WASL identity and stores only a passw
 
 test("login creates a new hashed session for a valid password", async () => {
   const { prisma, state } = makePrisma();
-  const auth = new AuthService(prisma);
+  const auth = new AuthService(prisma, {});
   await auth.register({ email: "user@example.com", password: "StrongPass123!", displayName: "Wasl User" });
   const result = await auth.login({
     email: " USER@example.com ",
@@ -76,7 +76,7 @@ test("login creates a new hashed session for a valid password", async () => {
 
 test("login rejects an incorrect password", async () => {
   const { prisma } = makePrisma();
-  const auth = new AuthService(prisma);
+  const auth = new AuthService(prisma, {});
   await auth.register({ email: "user@example.com", password: "StrongPass123!", displayName: "Wasl User" });
   await assert.rejects(
     auth.login({ email: "user@example.com", password: "WrongPass123!" }),

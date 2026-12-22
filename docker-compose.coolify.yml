@@ -38,6 +38,8 @@ services:
     environment:
       DATABASE_URL: postgresql://wasl:${SERVICE_PASSWORD_WASLDB}@wasl-db:5432/wasl?schema=public
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # OAuth web client ID (public, not a secret). Empty turns Google sign-in off.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       TRUST_PROXY_HOPS: "1"
     expose: ["4000"]
     volumes: ["wasl-media:/var/lib/wasl/media"]
