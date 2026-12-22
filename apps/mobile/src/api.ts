@@ -30,7 +30,8 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "Message not found.": "الرسالة غير موجودة.",
   "User is already blocked.": "المستخدم محظور مسبقاً.",
   "You have already reported this user recently.": "لقد أبلغت عن هذا المستخدم مؤخراً.",
-  "Only JPEG, PNG, WebP images and PDF documents are supported.": "الملفات المدعومة: صور JPEG وPNG وWebP وملفات PDF.",
+  "Only JPEG, PNG, WebP images, PDF documents and voice messages are supported.": "الملفات المدعومة: صور JPEG وPNG وWebP وملفات PDF والرسائل الصوتية.",
+  "Only JPEG, PNG and WebP images are supported.": "الصور المدعومة: JPEG وPNG وWebP.",
 };
 
 const INVALID_FIELDS: [RegExp, string][] = [
