@@ -1,4 +1,5 @@
-import { IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
+import { IsOptional, IsString, MaxLength, MinLength, ValidateIf } from "class-validator";
+import { Username } from "../../common/username.decorator";
 import { Trim } from "../../common/trim.decorator";
 
 export class UpdateProfileDto {
@@ -9,10 +10,10 @@ export class UpdateProfileDto {
   @MaxLength(60)
   displayName?: string;
 
-  @IsOptional()
-  @IsString()
-  @Matches(/^[a-zA-Z0-9_]{3,24}$/)
-  username?: string | null;
+  // Can be changed but not removed: other people find the account by it.
+  @ValidateIf((_, value) => value !== undefined)
+  @Username()
+  username?: string;
 
   @IsOptional()
   @IsString()

@@ -11,9 +11,15 @@ export type Message = {
 };
 export type Conversation = {
   id: string; favorite?: boolean; unreadCount?: number; peerReadAt?: string | null;
-  peer?: { waslId: string; profile?: Profile | null } | null; lastMessage?: Message | null;
+  peer?: { waslId: string; username?: string | null; profile?: Profile | null } | null; lastMessage?: Message | null;
 };
 
 export const ATTACHMENT_BODY = "[attachment]";
 export const attachmentsOf = (message: Message) => message.attachments ?? (message.attachment ? [message.attachment] : []);
-export const peerName = (conversation: Conversation) => conversation.peer?.profile?.displayName || conversation.peer?.waslId || "محادثة";
+export const peerName = (conversation: Conversation) => conversation.peer?.profile?.displayName || (conversation.peer?.username ? handle(conversation.peer.username) : conversation.peer?.waslId) || "محادثة";
+
+/** Isolated left-to-right, so the @ stays in front inside Arabic text. */
+export const handle = (username: string) => `\u2066@${username}\u2069`;
+export const cleanUsername = (value: string) => value.trim().replace(/^@/, "").toLowerCase();
+export const isUsername = (value: string) => /^[a-z0-9_]{3,24}$/.test(value);
+export const inviteText = (username: string) => `راسلني على وصل. معرّفي: @${username}`;

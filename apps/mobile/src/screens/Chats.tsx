@@ -4,7 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Avatar, Button, Chip, IconButton, T } from "../components/ui";
 import { listTime, preview } from "../format";
 import { colors, fonts, shared } from "../theme";
-import { Conversation, Me, peerName } from "../types";
+import { cleanUsername, Conversation, inviteText, isUsername, Me, peerName } from "../types";
 
 type Filter = "all" | "unread" | "favorite";
 
@@ -17,10 +17,10 @@ export function ChatsScreen({ me, token, conversations, online, onOpen, onRefres
   const [query, setQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const rows = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = cleanUsername(query);
     return conversations.filter(item =>
       (filter === "all" || (filter === "unread" ? !!item.unreadCount : !!item.favorite)) &&
-      (!needle || `${peerName(item)} ${item.peer?.profile?.username ?? ""} ${item.peer?.waslId ?? ""}`.toLowerCase().includes(needle)));
+      (!needle || `${peerName(item)} ${item.peer?.username ?? ""}`.toLowerCase().includes(needle)));
   }, [conversations, filter, query]);
 
   return (
@@ -52,7 +52,7 @@ export function ChatsScreen({ me, token, conversations, online, onOpen, onRefres
             <T style={styles.emptyTitle}>لا توجد محادثات بعد</T>
             <T style={styles.emptyText}>شارك معرّفك مع أصدقائك، أو ابدأ محادثة بمعرّف أحدهم.</T>
             <Button title="بدء محادثة" onPress={onNewChat} />
-            <Button title="مشاركة معرّفي" outline onPress={() => { void Share.share({ message: `راسلني على وصل. معرّفي: ${me.waslId}` }); }} />
+            <Button title="مشاركة معرّفي" outline onPress={() => { void Share.share({ message: inviteText(me.profile.username ?? "") }); }} />
           </View>
         )}
         renderItem={({ item }) => {
@@ -85,21 +85,20 @@ export function ChatsScreen({ me, token, conversations, online, onOpen, onRefres
   );
 }
 
-export function NewChatSheet({ me, open, busy, error, onClose, onStart }: { me: Me; open: boolean; busy: boolean; error: string; onClose: () => void; onStart: (waslId: string) => void }) {
+export function NewChatSheet({ me, open, busy, error, onClose, onStart }: { me: Me; open: boolean; busy: boolean; error: string; onClose: () => void; onStart: (username: string) => void }) {
   const [target, setTarget] = useState("");
   const close = () => { setTarget(""); onClose(); };
-  const id = target.trim().toUpperCase();
-  const normalized = /^[A-F0-9]{12}$/.test(id) ? `WASL-${id}` : id;
+  const username = cleanUsername(target);
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={close}>
       <Pressable accessibilityLabel="إغلاق" style={styles.scrim} onPress={close} />
       <View style={styles.sheet}>
         <T style={styles.emptyTitle}>محادثة جديدة</T>
-        <T style={{ color: colors.muted }}>اكتب معرّف وصل الخاص بالشخص.</T>
-        <TextInput autoFocus accessibilityLabel="معرّف وصل" value={target} onChangeText={setTarget} placeholder="WASL-XXXXXXXXXXXX" placeholderTextColor={colors.muted} autoCapitalize="characters" autoCorrect={false} maxLength={24} style={[shared.input, { textAlign: "center", letterSpacing: 1 }]} />
+        <T style={{ color: colors.muted }}>اكتب المعرّف الشخصي لصديقك.</T>
+        <TextInput autoFocus accessibilityLabel="المعرّف الشخصي" value={target} onChangeText={setTarget} placeholder="@ahmad_99" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false} maxLength={25} style={[shared.input, { textAlign: "center" }]} />
         {!!error && <T style={{ color: colors.danger }}>{error}</T>}
-        <Button title="بدء المحادثة" busy={busy} disabled={!/^WASL-[A-F0-9]{12}$/.test(normalized)} onPress={() => onStart(normalized)} />
-        <Button title="مشاركة معرّفي" outline icon="share-social-outline" onPress={() => { void Share.share({ message: `راسلني على وصل. معرّفي: ${me.waslId}` }); }} />
+        <Button title="بدء المحادثة" busy={busy} disabled={!isUsername(username)} onPress={() => onStart(username)} />
+        <Button title="مشاركة معرّفي" outline icon="share-social-outline" onPress={() => { void Share.share({ message: inviteText(me.profile.username ?? "") }); }} />
       </View>
     </Modal>
   );

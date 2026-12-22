@@ -10,7 +10,7 @@ import { api, errorMessage, isSessionExpired } from "./src/api";
 import { API_URL, SOCKET_URL } from "./src/config";
 import { LogoStack, Wave } from "./src/components/Logo";
 import { Button, IconName, T } from "./src/components/ui";
-import { AuthScreen } from "./src/screens/Auth";
+import { AuthScreen, ChooseUsernameScreen } from "./src/screens/Auth";
 import { ChatScreen } from "./src/screens/Chat";
 import { ChatsScreen, NewChatSheet } from "./src/screens/Chats";
 import { EditProfileScreen, ProfileScreen, SettingsScreen } from "./src/screens/Profile";
@@ -139,10 +139,10 @@ function Wasl() {
     setActive(item);
   }
 
-  async function startChat(waslId: string) {
+  async function startChat(username: string) {
     setStarting(true); setStartError("");
     try {
-      const created = await api<{ id: string }>("/conversations/direct", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId }) });
+      const created = await api<{ id: string }>("/conversations/direct", token, { method: "POST", body: JSON.stringify({ username }) });
       const rows = await api<Conversation[]>("/conversations", token);
       setConversations(rows); setNewChat(false);
       const found = rows.find(row => row.id === created.id);
@@ -163,6 +163,7 @@ function Wasl() {
 
   if (restoring || (token && !me)) return <Welcome error={error} onRetry={() => { setError(""); setAttempt(value => value + 1); }} onLogout={() => { void logout(); }} />;
   if (!token || !me) return <AuthScreen onSignedIn={signedIn} />;
+  if (!me.profile.username) return <ChooseUsernameScreen token={token} onProfile={updateProfile} onLogout={() => { void logout(); }} />;
 
   return (
     <View style={{ flex: 1 }}>
@@ -177,7 +178,7 @@ function Wasl() {
           </View>
           <TabBar tab={tab} onTab={setTab} onAdd={showNewChat} />
         </>}
-      <NewChatSheet me={me} open={newChat} busy={starting} error={startError} onClose={() => setNewChat(false)} onStart={waslId => { void startChat(waslId); }} />
+      <NewChatSheet me={me} open={newChat} busy={starting} error={startError} onClose={() => setNewChat(false)} onStart={username => { void startChat(username); }} />
       {!!toast && <Pressable accessibilityLiveRegion="polite" onPress={() => setToast("")} style={[styles.toast, { bottom: active ? 80 : 92 }]}><T style={{ textAlign: "center" }}>{toast}</T></Pressable>}
     </View>
   );

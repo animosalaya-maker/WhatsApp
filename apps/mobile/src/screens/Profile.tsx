@@ -6,9 +6,10 @@ import * as ImagePicker from "expo-image-picker";
 import { LinearGradient } from "expo-linear-gradient";
 import { api, errorMessage } from "../api";
 import { Avatar, Button, Chip, Header, IconButton, mediaSource, T } from "../components/ui";
+import { UsernameField } from "../components/UsernameField";
 import { calendarDate, clock } from "../format";
 import { colors, fonts, shared } from "../theme";
-import { BlockedUser, DeviceSession, Me, PrivacySettings, Profile, Visibility } from "../types";
+import { BlockedUser, DeviceSession, handle, inviteText, isUsername, Me, PrivacySettings, Profile, Visibility } from "../types";
 
 type Common = { me: Me; token: string; notify: (message: string) => void };
 
@@ -44,18 +45,17 @@ export function ProfileScreen({ me, token, notify, onProfile, onEdit, onSettings
           <View style={styles.camera}>{uploading === "avatar" ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Ionicons name="camera" size={16} color={colors.onAccent} />}</View>
         </Pressable>
         <T style={styles.name}>{profile.displayName}</T>
-        {!!profile.username && <T style={{ color: colors.muted }}>{`\u2066@${profile.username}\u2069`}</T>}
         {!!profile.bio && <T style={{ textAlign: "center", marginTop: 6 }}>{profile.bio}</T>}
       </View>
       <View style={{ padding: 16, gap: 12 }}>
         <Button title="تعديل الملف الشخصي" outline onPress={onEdit} />
         <View style={[shared.card, shared.row, { paddingStart: 16, paddingVertical: 8 }]}>
           <View style={{ flex: 1 }}>
-            <T style={{ color: colors.muted, fontSize: 12 }}>معرّف وصل الخاص بك</T>
-            <T selectable style={{ fontFamily: fonts.bold, color: colors.accent, fontSize: 16 }}>{me.waslId}</T>
+            <T style={{ color: colors.muted, fontSize: 12 }}>معرّفك الشخصي</T>
+            <T selectable style={{ fontFamily: fonts.bold, color: colors.accent, fontSize: 17 }}>{handle(profile.username ?? "")}</T>
           </View>
-          <IconButton name="copy-outline" label="نسخ المعرّف" onPress={() => { void Clipboard.setStringAsync(me.waslId).then(() => notify("تم نسخ المعرّف.")); }} />
-          <IconButton name="share-social-outline" label="مشاركة المعرّف" onPress={() => { void Share.share({ message: `راسلني على وصل. معرّفي: ${me.waslId}` }); }} />
+          <IconButton name="copy-outline" label="نسخ المعرّف" onPress={() => { void Clipboard.setStringAsync(`@${profile.username}`).then(() => notify("تم نسخ المعرّف.")); }} />
+          <IconButton name="share-social-outline" label="مشاركة المعرّف" onPress={() => { void Share.share({ message: inviteText(profile.username ?? "") }); }} />
         </View>
       </View>
     </ScrollView>
@@ -72,7 +72,7 @@ export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common,
   async function save() {
     setBusy(true); setError("");
     try {
-      onProfile(await api<Profile>("/me/profile", token, { method: "PATCH", body: JSON.stringify({ displayName: name.trim(), username: username.trim() || null, bio: bio.trim() }) }));
+      onProfile(await api<Profile>("/me/profile", token, { method: "PATCH", body: JSON.stringify({ displayName: name.trim(), username, bio: bio.trim() }) }));
       onBack();
     } catch (e) { setError(errorMessage(e, "تعذّر حفظ الملف الشخصي")); setBusy(false); }
   }
@@ -83,13 +83,13 @@ export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common,
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}>
         <T>الاسم الظاهر</T>
         <TextInput accessibilityLabel="الاسم الظاهر" value={name} onChangeText={setName} maxLength={60} style={shared.input} />
-        <T>اسم المستخدم</T>
-        <TextInput accessibilityLabel="اسم المستخدم" value={username} onChangeText={setUsername} maxLength={24} autoCapitalize="none" autoCorrect={false} placeholder="3 إلى 24 حرفاً إنجليزياً أو رقماً أو _" placeholderTextColor={colors.muted} style={shared.input} />
+        <T>المعرّف الشخصي</T>
+        <UsernameField value={username} onChange={setUsername} current={me.profile.username} />
         <T>النبذة</T>
         <TextInput accessibilityLabel="النبذة" value={bio} onChangeText={setBio} maxLength={160} multiline style={[shared.input, { minHeight: 96, textAlignVertical: "top" }]} />
         {!!error && <T style={{ color: colors.danger }}>{error}</T>}
         <View style={{ height: 6 }} />
-        <Button title="حفظ" busy={busy} disabled={name.trim().length < 2} onPress={() => { void save(); }} />
+        <Button title="حفظ" busy={busy} disabled={name.trim().length < 2 || !isUsername(username)} onPress={() => { void save(); }} />
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -150,7 +150,7 @@ export function SettingsScreen({ token, notify, onBack, onLogout, onChanged }: O
           <T style={styles.section}>المحظورون</T>
           <View style={shared.card}>{blocked.length ? blocked.map(({ blocked: user }) => (
             <View key={user.waslId} style={styles.line}>
-              <T style={{ flex: 1 }}>{user.profile?.displayName || user.waslId}</T>
+              <T style={{ flex: 1 }}>{user.profile?.displayName || "مستخدم"}</T>
               <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { void run(`/safety/blocks/${user.waslId}`); }}><T style={{ color: colors.accent }}>إلغاء الحظر</T></Pressable>
             </View>
           )) : <T style={{ padding: 16, color: colors.muted }}>لا يوجد محظورون.</T>}</View>

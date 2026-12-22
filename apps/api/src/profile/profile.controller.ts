@@ -65,7 +65,7 @@ export class ProfileController {
         where: { userId: session.userId },
         data: {
           ...(dto.displayName !== undefined ? { displayName: dto.displayName.trim() } : {}),
-          ...(dto.username !== undefined ? { username: dto.username === null ? null : dto.username.toLowerCase() } : {}),
+          ...(dto.username !== undefined ? { username: dto.username } : {}),
           ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
         },
         select: { displayName: true, username: true, bio: true, avatarUrl: true, coverUrl: true },

@@ -26,6 +26,8 @@ export class AuthService {
     });
     if (existing) throw new ConflictException("An account with this email already exists.");
 
+    if (dto.username && !(await this.isUsernameAvailable(dto.username))) throw new ConflictException("This username is already taken.");
+
     const passwordHash = await this.hashPassword(dto.password);
     const sessionToken = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
@@ -34,7 +36,7 @@ export class AuthService {
       const user = await this.prisma.user.create({
         data: {
           waslId: this.createWaslId(),
-          profile: { create: { displayName: dto.displayName.trim() } },
+          profile: { create: { displayName: dto.displayName.trim(), username: dto.username } },
           accounts: {
             create: {
               provider: AccountProvider.EMAIL,
@@ -60,10 +62,16 @@ export class AuthService {
       return { user, session: { token: sessionToken, expiresAt } };
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-        throw new ConflictException("This account identifier is already in use.");
+        // Two people can submit the same name at once; the database constraint decides.
+        const usernameTaken = JSON.stringify(error.meta?.target ?? "").includes("username");
+        throw new ConflictException(usernameTaken ? "This username is already taken." : "This account identifier is already in use.");
       }
       throw error;
     }
+  }
+
+  async isUsernameAvailable(username: string) {
+    return !(await this.prisma.profile.findUnique({ where: { username }, select: { id: true } }));
   }
 
   async login(dto: LoginDto) {

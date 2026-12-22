@@ -27,7 +27,7 @@ async function call(path, { token, ip = `203.0.113.${address++}`, body, ...init 
   try { data = JSON.parse(text); } catch {}
   return { status: response.status, data, headers: response.headers };
 }
-const register = (name) => call("/auth/register", { method: "POST", body: { email: `${name}-${run}@example.com`, password, displayName: name } });
+const register = (name) => call("/auth/register", { method: "POST", body: { email: `${name}-${run}@example.com`, password, displayName: name, username: `${name}_${run}` } });
 const next = (socket, event, ms = 5000) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error(`No ${event} within ${ms} ms`)), ms);
   socket.once(event, (payload) => { clearTimeout(timer); resolve(payload); });
@@ -53,6 +53,23 @@ test("WASL API end to end", async (t) => {
     assert.match(alice.waslId, /^WASL-[A-F0-9]{12}$/);
     assert.ok(!JSON.stringify(a.data).includes("scrypt"));
     assert.equal((await register("alice")).status, 409);
+    assert.equal(alice.profile.username, `alice_${run}`);
+  });
+
+  await t.test("usernames are unique regardless of letter case", async () => {
+    const available = async (name) => (await call(`/auth/username-available?username=${encodeURIComponent(name)}`)).data.available;
+    assert.equal(await available(`free_${run}`), true);
+    assert.equal(await available(`ALICE_${run}`), false);
+    const signUp = (n, username) => call("/auth/register", { method: "POST", body: { email: `u${n}-${run}@example.com`, password, displayName: "xx", username } });
+    const taken = await signUp(1, `@Alice_${run}`);
+    assert.equal(taken.status, 409);
+    assert.equal(taken.data.message, "This username is already taken.");
+    for (const bad of ["ab", "has space", "اسم", "admin"]) assert.equal((await signUp(2, bad)).status, 400, bad);
+    const race = await Promise.all([signUp(3, `race_${run}`), signUp(4, `race_${run}`)]);
+    assert.deepEqual(race.map((r) => r.status).sort(), [201, 409]);
+    const rename = (username) => call("/me/profile", { method: "PATCH", token: bob.token, body: { username } });
+    assert.equal((await rename(`alice_${run}`)).status, 409);
+    assert.equal((await rename(null)).status, 400);
   });
 
   await t.test("invalid input is rejected", async () => {
@@ -89,8 +106,13 @@ test("WASL API end to end", async (t) => {
   });
 
   await t.test("direct chat, live delivery, edit and delete", async () => {
-    const created = await call("/conversations/direct", { method: "POST", token: alice.token, body: { targetWaslId: bob.waslId } });
+    const created = await call("/conversations/direct", { method: "POST", token: alice.token, body: { username: `@Bob_${run}` } });
+    assert.equal(created.status, 201, JSON.stringify(created.data));
     chat = created.data.id;
+    const direct = (body) => call("/conversations/direct", { method: "POST", token: alice.token, body });
+    assert.equal((await direct({ targetWaslId: bob.waslId })).data.id, chat);
+    assert.equal((await direct({ username: `nobody_${run}` })).status, 404);
+    assert.equal((await direct({})).status, 400);
     const socket = connect(bob.token);
     sockets.push(socket);
     await next(socket, "messaging:ready");

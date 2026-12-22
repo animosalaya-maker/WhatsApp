@@ -1,4 +1,5 @@
 import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from "class-validator";
+import { Username } from "../../common/username.decorator";
 import { Trim } from "../../common/trim.decorator";
 
 export class RegisterDto {
@@ -16,6 +17,10 @@ export class RegisterDto {
   @MinLength(2)
   @MaxLength(60)
   displayName!: string;
+
+  @IsOptional()
+  @Username()
+  username?: string;
 
   @IsOptional()
   @IsString()

@@ -15,7 +15,7 @@ import { Avatar, IconButton, IconName, mediaSource, T } from "../components/ui";
 import { VoicePlayer } from "../components/Voice";
 import { clock, dayKey, dayLabel, duration, fileSize, lastSeen } from "../format";
 import { colors, fonts, shared } from "../theme";
-import { Attachment, ATTACHMENT_BODY, attachmentsOf, Conversation, Me, Message, peerName } from "../types";
+import { Attachment, ATTACHMENT_BODY, attachmentsOf, Conversation, handle, Me, Message, peerName } from "../types";
 
 const MIN_VOICE_MS = 700;
 const MAX_VOICE_MS = 15 * 60_000 - 1000;
@@ -268,7 +268,7 @@ export function ChatScreen({ me, token, conversation, socket, ready, onBack, onB
         catch (e) { notify(errorMessage(e, "تعذّر حظر المستخدم")); }
       } },
     ]);
-    Alert.alert(peerName(conversation), waslId, [{ text: "إبلاغ", onPress: report }, { text: "حظر", style: "destructive", onPress: block }, { text: "إلغاء", style: "cancel" }], { cancelable: true });
+    Alert.alert(peerName(conversation), conversation.peer?.username ? handle(conversation.peer.username) : undefined, [{ text: "إبلاغ", onPress: report }, { text: "حظر", style: "destructive", onPress: block }, { text: "إلغاء", style: "cancel" }], { cancelable: true });
   }
 
   const subtitle = typing ? "يكتب الآن…" : presence?.online ? "متصل الآن" : lastSeen(presence?.lastSeenAt ?? null);

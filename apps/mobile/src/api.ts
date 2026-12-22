@@ -24,6 +24,8 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "Email or password is incorrect.": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
   "Session is invalid or expired.": "انتهت الجلسة. سجّل الدخول من جديد.",
   "This username is already taken.": "اسم المستخدم محجوز. اختر اسماً آخر.",
+  "This username is reserved.": "هذا الاسم محجوز. اختر اسماً آخر.",
+  "Username was not found.": "لا يوجد مستخدم بهذا المعرّف.",
   "WASL ID was not found.": "لم يتم العثور على معرّف WASL هذا.",
   "You cannot start a direct conversation with yourself.": "لا يمكنك بدء محادثة مع نفسك.",
   "Conversation not found.": "المحادثة غير متاحة.",

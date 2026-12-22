@@ -23,11 +23,11 @@ export class MessagingController {
 
   @Post("direct")
   async createDirect(@CurrentSession() session: WaslSession, @Body() dto: CreateDirectDto) {
-    const target = await this.prisma.user.findUnique({
-      where: { waslId: dto.targetWaslId },
+    const target = await this.prisma.user.findFirst({
+      where: dto.username ? { profile: { username: dto.username } } : { waslId: dto.targetWaslId },
       select: { id: true },
     });
-    if (!target) throw new NotFoundException("WASL ID was not found.");
+    if (!target) throw new NotFoundException(dto.username ? "Username was not found." : "WASL ID was not found.");
     if (target.id === session.userId) throw new ForbiddenException("You cannot start a direct conversation with yourself.");
     await this.assertNotBlocked(session.userId, target.id);
 
@@ -97,7 +97,7 @@ export class MessagingController {
         unreadCount: unreadByConversation.get(conversation.id) ?? 0,
         peerReadAt: other && other.user.privacy?.readReceipts !== false ? other.lastReadAt : null,
         peer: other
-          ? { waslId: other.user.waslId, profile: other.user.privacy?.profileVisibility === "NOBODY" ? null : other.user.profile }
+          ? { waslId: other.user.waslId, username: other.user.profile?.username ?? null, profile: other.user.privacy?.profileVisibility === "NOBODY" ? null : other.user.profile }
           : null,
         lastMessage: messages[0] ?? null,
       };
