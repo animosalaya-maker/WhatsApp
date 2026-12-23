@@ -73,17 +73,20 @@ class Exporter(private val context: Context) {
   private fun composition(project: Project): Composition {
     require(project.clips.isNotEmpty()) { "No clips." }
     val picture = buildList<Effect> {
-      add(FrameDropEffect.createDefaultFrameDropEffect(30f))
       addAll(Looks.picture(project))
       Looks.text(context, project)?.let { add(it) }
       if (project.speed != 1f) add(SpeedChangeEffect(project.speed))
     }
+    val rates = project.clips.map { it.uri }.distinct().associateWith { Media.frameRate(context, it) }
     val clips = project.clips.map { clip ->
+      // Media3's default frame dropper can run out of memory slots between clips, so frames are dropped by a fixed ratio.
+      val rate = rates.getValue(clip.uri)
+      val dropped = if (rate * project.speed > 40f) listOf(FrameDropEffect.createSimpleFrameDropEffect(rate, 30f / project.speed)) else emptyList()
       val sound = buildList<AudioProcessor> {
         add(volume(project.volume))
         if (project.speed != 1f) add(SonicAudioProcessor().apply { setSpeed(project.speed) })
       }
-      EditedMediaItem.Builder(item(clip.uri, clip.startMs, clip.endMs)).setRemoveAudio(project.volume == 0f).setEffects(Effects(sound, picture)).build()
+      EditedMediaItem.Builder(item(clip.uri, clip.startMs, clip.endMs)).setRemoveAudio(project.volume == 0f).setEffects(Effects(sound, dropped + picture)).build()
     }
     val sequences = mutableListOf(EditedMediaItemSequence.Builder(clips).build())
     project.music?.takeIf { it.volume > 0f }?.let { music ->

@@ -2,6 +2,8 @@ package com.wasl.studio
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -25,6 +27,16 @@ object Media {
       "width" to (if (turned) height else width).toDouble(), "height" to (if (turned) width else height).toDouble(),
       "hasVideo" to (reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes"),
     )
+  }
+
+  /** Frames per second of the picture, or 30 when the file does not say. */
+  fun frameRate(context: Context, uri: String): Float {
+    val reader = MediaExtractor()
+    return try {
+      reader.setDataSource(context, Uri.parse(uri), null)
+      val format = (0 until reader.trackCount).map { reader.getTrackFormat(it) }.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+      if (format?.containsKey(MediaFormat.KEY_FRAME_RATE) == true) format.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat().coerceIn(1f, 480f) else 30f
+    } catch (_: Exception) { 30f } finally { reader.release() }
   }
 
   /** Saves pictures of the given moments and returns their addresses. */

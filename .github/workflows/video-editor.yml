@@ -21,14 +21,6 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - run: npm ci --no-audit --no-fund
-      - name: Make the sample clips
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-          mkdir -p apps/mobile/modules/video-studio/android/src/androidTest/assets && cd "$_"
-          x264="-c:v libx264 -pix_fmt yuv420p -profile:v main -g 30"
-          ffmpeg -v error -f lavfi -i "color=red:s=640x720:r=60,pad=1280:720:0:0:blue" -f lavfi -i "sine=440:r=44100" -t 5 $x264 -c:a aac -ac 1 wide.mp4
-          ffmpeg -v error -f lavfi -i "color=lime:s=540x960:r=30" -t 3 $x264 tall.mp4
-          ffmpeg -v error -f lavfi -i "sine=880:r=48000" -t 1 -ac 2 music.mp3
       - name: Generate the Android project
         working-directory: apps/mobile
         run: |
