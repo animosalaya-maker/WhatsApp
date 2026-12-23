@@ -31,6 +31,17 @@ services:
     mem_limit: 512m
     logging: *logging
 
+  # The media volume can be created by the backup container, and then belongs to root.
+  wasl-media-owner:
+    build: { context: ., dockerfile: deploy/api.Dockerfile, target: migrate }
+    user: root
+    command: ["chown", "-R", "node:node", "/var/lib/wasl/media"]
+    network_mode: none
+    volumes: ["wasl-media:/var/lib/wasl/media"]
+    restart: "no"
+    mem_limit: 64m
+    logging: *logging
+
   wasl-api:
     build: { context: ., dockerfile: deploy/api.Dockerfile, target: runtime }
     restart: unless-stopped
@@ -48,6 +59,7 @@ services:
     depends_on:
       wasl-db: { condition: service_healthy }
       wasl-migrate: { condition: service_completed_successfully }
+      wasl-media-owner: { condition: service_completed_successfully }
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     mem_limit: 512m
