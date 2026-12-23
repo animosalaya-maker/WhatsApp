@@ -5,7 +5,7 @@ permissions:
 
 on:
   push:
-    branches: [main]
+    branches: [main, "wasl-**"]
   pull_request:
     branches: [main]
 
@@ -50,7 +50,9 @@ jobs:
         run: |
           echo "SERVICE_PASSWORD_WASLDB=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
           echo "SERVICE_PASSWORD_WASLTURN=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
-          echo "TURN_HOST=$(hostname -I | cut -d" " -f1)" >> "$GITHUB_ENV"
+          # A documentation address: the relay refuses private ones such as the runner's own.
+          sudo ip addr add 203.0.113.10/32 dev lo
+          echo "TURN_HOST=203.0.113.10" >> "$GITHUB_ENV"
       - name: Only the call relay may publish ports
         run: |
           docker compose -f docker-compose.coolify.yml config --format json > /tmp/compose.json
@@ -64,10 +66,16 @@ jobs:
         run: |
           docker compose up -d wasl-turn; sleep 3
           docker compose logs wasl-turn | tail -5
-          allocate() { timeout 20 docker compose exec -T wasl-turn turnutils_uclient -v -n 1 -m 1 -e 1.1.1.1 -W "$1" -u test 127.0.0.1 2>&1 || true; }
+          allocate() { timeout 20 docker compose exec -T wasl-turn turnutils_uclient -v -n 1 -m 1 -e 1.1.1.1 -W "$1" -u test "$TURN_HOST" 2>&1 || true; }
           allocate "$SERVICE_PASSWORD_WASLTURN" | tee /tmp/turn-good | grep -E 'allocate' | head
           grep -q 'success' /tmp/turn-good
           allocate wrong-secret > /tmp/turn-bad; ! grep -q 'success' /tmp/turn-bad
+      - name: Two callers can talk when both need the relay
+        run: |
+          image="$(docker compose config --format json | jq -r '.services["wasl-turn"].image')"
+          timeout 60 docker run --rm --entrypoint turnutils_uclient "$image" -y -c -n 20 -m 2 -W "$SERVICE_PASSWORD_WASLTURN" -u test "$TURN_HOST" > /tmp/relay 2>&1 || true
+          tail -12 /tmp/relay; docker compose logs wasl-turn | tail -15
+          grep -Eq 'tot_send_msgs=([1-9][0-9]*), tot_recv_msgs=\1' /tmp/relay
       - name: End-to-end test
         run: npm ci --no-audit --no-fund --workspace @wasl/api && npm --workspace @wasl/api run test:e2e
         env:
