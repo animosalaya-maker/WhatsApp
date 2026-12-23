@@ -15,6 +15,8 @@ import { CallEngine, CallPeer } from "./src/call";
 import { CallScreen } from "./src/screens/Call";
 import { CallsScreen } from "./src/screens/Calls";
 import { ContactScreen } from "./src/screens/Contact";
+import { ReelEditor } from "./src/screens/ReelEditor";
+import { ReelsScreen, ReelViewer, Viewing } from "./src/screens/Reels";
 import { StatusScreen } from "./src/screens/Status";
 import { ChatScreen } from "./src/screens/Chat";
 import { ChatsScreen, NewChatSheet } from "./src/screens/Chats";
@@ -57,6 +59,11 @@ function Wasl() {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
   const [contact, setContact] = useState(false);
+  const [reel, setReel] = useState<Viewing | "new" | null>(null);
+  // Raised whenever reels change, so open lists load again.
+  const [reelVersion, setReelVersion] = useState(0);
+  const reelsChanged = useCallback(() => setReelVersion(value => value + 1), []);
+  const closeReel = useCallback(() => setReel(null), []);
   const [engine] = useState(() => new CallEngine());
   const call = useSyncExternalStore(engine.subscribe, engine.getState);
   const activeId = useRef<string | null>(null);
@@ -68,7 +75,7 @@ function Wasl() {
   const clearSession = useCallback(async () => {
     engine.dispose();
     await SecureStore.deleteItemAsync(SESSION_KEY).catch(() => undefined);
-    setToken(""); setMe(null); setActive(null); setContact(false); setConversations([]); setTab("chats"); setPage("tabs"); setError("");
+    setToken(""); setMe(null); setActive(null); setContact(false); setReel(null); setConversations([]); setTab("chats"); setPage("tabs"); setError("");
   }, [engine]);
 
   const loadConversations = useCallback(async () => {
@@ -126,6 +133,8 @@ function Wasl() {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       // The call stays on screen; leaving the app keeps it running.
       if (engine.state) return false;
+      // The reel screens handle it themselves.
+      if (reel) return false;
       if (contact) { setContact(false); return true; }
       if (active) { closeChat(); return true; }
       if (page !== "tabs") { setPage("tabs"); return true; }
@@ -133,7 +142,7 @@ function Wasl() {
       return false;
     });
     return () => subscription.remove();
-  }, [active, contact, page, tab, me, closeChat, engine]);
+  }, [active, contact, page, tab, me, reel, closeChat, engine]);
 
   async function signedIn(next: string) {
     await SecureStore.setItemAsync(SESSION_KEY, next, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
@@ -185,7 +194,7 @@ function Wasl() {
 
   return (
     <View style={{ flex: 1 }}>
-      {active && contact && active.peer ? <ContactScreen waslId={active.peer.waslId} token={token} notify={notify} onBack={() => setContact(false)} onMessage={() => setContact(false)} onCall={callActive} onBlocked={closeChat} />
+      {active && contact && active.peer ? <ContactScreen waslId={active.peer.waslId} token={token} notify={notify} onBack={() => setContact(false)} onMessage={() => setContact(false)} onCall={callActive} onBlocked={closeChat} reelVersion={reelVersion} onReel={setReel} />
         : active ? <ChatScreen key={active.id} me={me} token={token} conversation={active} socket={socket} ready={ready} inCall={!!call && call.phase !== "ended"} onBack={closeChat} onProfile={() => setContact(true)} onCall={callActive} onChanged={() => { void loadConversations().catch(() => undefined); }} notify={notify} />
         : page === "edit" ? <EditProfileScreen me={me} token={token} onProfile={updateProfile} onBack={() => setPage("tabs")} />
         : page === "settings" ? <SettingsScreen token={token} notify={notify} onBack={() => setPage("tabs")} onLogout={() => { void logout(); }} onChanged={() => { void refresh(); }} />
@@ -193,11 +202,13 @@ function Wasl() {
         : <>
           <View style={{ flex: 1 }}>
             {tab === "chats" ? <ChatsScreen me={me} token={token} conversations={conversations} online={ready} onOpen={open} onRefresh={refresh} onFavorite={item => { void toggleFavorite(item); }} onNewChat={showNewChat} onCalls={() => setPage("calls")} />
-              : tab === "profile" ? <ProfileScreen me={me} token={token} notify={notify} onProfile={updateProfile} onEdit={() => setPage("edit")} onSettings={() => setPage("settings")} />
-              : tab === "status" ? <StatusScreen me={me} token={token} notify={notify} /> : <InProgress icon="film-outline" title="ريلز WASL" />}
+              : tab === "profile" ? <ProfileScreen me={me} token={token} notify={notify} onProfile={updateProfile} onEdit={() => setPage("edit")} onSettings={() => setPage("settings")} reelVersion={reelVersion} onReel={setReel} />
+              : tab === "status" ? <StatusScreen me={me} token={token} notify={notify} /> : <ReelsScreen token={token} version={reelVersion} notify={notify} onOpen={setReel} onCreate={() => setReel("new")} />}
           </View>
-          <TabBar tab={tab} onTab={setTab} onAdd={showNewChat} />
+          <TabBar tab={tab} onTab={setTab} onAdd={tab === "reels" ? () => setReel("new") : showNewChat} />
         </>}
+      {reel === "new" ? <ReelEditor token={token} paused={!!call} notify={notify} onClose={closeReel} onPublished={() => { reelsChanged(); setReel(null); setTab("reels"); }} />
+        : reel && <ReelViewer viewing={reel} me={me} token={token} paused={!!call} notify={notify} onClose={closeReel} onChanged={reelsChanged} />}
       <NewChatSheet me={me} open={newChat} busy={starting} error={startError} onClose={() => setNewChat(false)} onStart={username => { void startChat(username); }} />
       {call && <CallScreen call={call} engine={engine} token={token} notify={notify} />}
       {!!toast && <Pressable accessibilityLiveRegion="polite" onPress={() => setToast("")} style={[styles.toast, { bottom: active ? 80 : 92 }]}><T style={{ textAlign: "center" }}>{toast}</T></Pressable>}
@@ -223,16 +234,6 @@ function Welcome({ error, onRetry, onLogout }: { error: string; onRetry: () => v
   );
 }
 
-function InProgress({ icon, title }: { icon: IconName; title: string }) {
-  return (
-    <View style={styles.progress}>
-      <Ionicons name={icon} size={64} color={colors.accent} />
-      <T style={{ fontFamily: fonts.bold, fontSize: 21 }}>{title}</T>
-      <T style={{ color: colors.muted }}>هذا القسم قيد البرمجة.</T>
-    </View>
-  );
-}
-
 const TABS: { key: Tab; label: string; icon: IconName; selected: IconName }[] = [
   { key: "chats", label: "الدردشات", icon: "chatbubble-ellipses-outline", selected: "chatbubble-ellipses" },
   { key: "status", label: "الحالة", icon: "aperture-outline", selected: "aperture" },
@@ -250,7 +251,7 @@ function TabBar({ tab, onTab, onAdd }: { tab: Tab; onTab: (tab: Tab) => void; on
   return (
     <View style={styles.tabs}>
       {TABS.slice(0, 2).map(item)}
-      <Pressable accessibilityRole="button" accessibilityLabel="محادثة جديدة" onPress={onAdd} style={({ pressed }) => [styles.add, pressed && { opacity: 0.7 }]}><Ionicons name="add" size={29} color={colors.onAccent} /></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={tab === "reels" ? "إنشاء ريلز" : "محادثة جديدة"} onPress={onAdd} style={({ pressed }) => [styles.add, pressed && { opacity: 0.7 }]}><Ionicons name="add" size={29} color={colors.onAccent} /></Pressable>
       {TABS.slice(2).map(item)}
     </View>
   );
@@ -261,7 +262,6 @@ const styles = StyleSheet.create({
   welcome: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28 },
   slogan: { fontFamily: fonts.medium, fontSize: 20, lineHeight: 34, textAlign: "center", marginTop: 18 },
   wave: { position: "absolute", bottom: 0, left: 0, right: 0 },
-  progress: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10 },
   tabs: { height: 70, flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.background },
   tab: { flex: 1, height: "100%", alignItems: "center", justifyContent: "center" },
   add: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center", marginHorizontal: 6 },

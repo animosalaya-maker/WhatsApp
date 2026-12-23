@@ -19,6 +19,7 @@ import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
+import androidx.media3.effect.TextureOverlay
 import com.facebook.react.common.assets.ReactFontManager
 import com.google.common.collect.ImmutableList
 import kotlin.math.PI
@@ -56,7 +57,7 @@ object Looks {
     val bitmap = Bitmap.createBitmap(FRAME_WIDTH, FRAME_HEIGHT, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     for (label in project.labels) draw(context, canvas, label)
-    return OverlayEffect(ImmutableList.of(BitmapOverlay.createStaticBitmapOverlay(bitmap)))
+    return OverlayEffect(ImmutableList.of<TextureOverlay>(BitmapOverlay.createStaticBitmapOverlay(bitmap)))
   }
 
   private fun draw(context: Context, canvas: Canvas, label: Label) {

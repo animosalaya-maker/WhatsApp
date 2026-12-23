@@ -10,10 +10,11 @@ import { UsernameField } from "../components/UsernameField";
 import { calendarDate, clock } from "../format";
 import { colors, fonts, shared } from "../theme";
 import { BlockedUser, DeviceSession, handle, inviteText, isUsername, Me, PrivacySettings, Profile, Visibility } from "../types";
+import { PersonReels, Viewing } from "./Reels";
 
 type Common = { me: Me; token: string; notify: (message: string) => void };
 
-export function ProfileScreen({ me, token, notify, onProfile, onEdit, onSettings }: Common & { onProfile: (profile: Profile) => void; onEdit: () => void; onSettings: () => void }) {
+export function ProfileScreen({ me, token, notify, onProfile, onEdit, onSettings, reelVersion, onReel }: Common & { reelVersion: number; onReel: (viewing: Viewing) => void; onProfile: (profile: Profile) => void; onEdit: () => void; onSettings: () => void }) {
   const [uploading, setUploading] = useState<"avatar" | "cover" | null>(null);
   const { profile } = me;
 
@@ -58,6 +59,7 @@ export function ProfileScreen({ me, token, notify, onProfile, onEdit, onSettings
           <IconButton name="share-social-outline" label="مشاركة المعرّف" onPress={() => { void Share.share({ message: inviteText(profile.username ?? "") }); }} />
         </View>
       </View>
+      <PersonReels waslId={me.waslId} own token={token} version={reelVersion} notify={notify} onOpen={onReel} />
     </ScrollView>
   );
 }

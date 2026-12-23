@@ -2,14 +2,14 @@
   "expo": {
     "name": "WASL",
     "slug": "wasl",
-    "version": "0.3.2",
+    "version": "0.4.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.wasl.app",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "يستخدم وصل الميكروفون لتسجيل الرسائل الصوتية.",
+        "NSMicrophoneUsageDescription": "يستخدم وصل الميكروفون لتسجيل الرسائل الصوتية والفيديو.",
         "NSCameraUsageDescription": "يستخدم وصل الكاميرا لالتقاط الصور وإرسالها.",
         "NSPhotoLibraryUsageDescription": "يستخدم وصل الصور التي تختارها لإرسالها."
       }
@@ -17,7 +17,7 @@
     "android": {
       "package": "com.wasl.app",
       "softwareKeyboardLayoutMode": "pan",
-      "versionCode": 7,
+      "versionCode": 8,
       "allowBackup": false,
       "permissions": [
         "android.permission.INTERNET",

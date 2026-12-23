@@ -36,6 +36,12 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "User is already blocked.": "المستخدم محظور مسبقاً.",
   "You have already reported this user recently.": "لقد أبلغت عن هذا المستخدم مؤخراً.",
   "Only JPEG, PNG, WebP images, PDF documents and voice messages are supported.": "الملفات المدعومة: صور JPEG وPNG وWebP وملفات PDF والرسائل الصوتية.",
+  "Too many reels.": "وصلت للحد الأقصى من الريلز. حاول غداً أو احذف مقطعاً قديماً.",
+  "Reel storage is full.": "مساحة الريلز ممتلئة حالياً.",
+  "Reel not found.": "هذا المقطع لم يعد متاحاً.",
+  "The video is too long.": "الفيديو أطول من دقيقة.",
+  "The video is damaged or incomplete.": "وصل الفيديو ناقصاً. حاول النشر من جديد.",
+  "Upload not found.": "توقف الرفع. حاول النشر من جديد.",
   "Only JPEG, PNG and WebP images are supported.": "الصور المدعومة: JPEG وPNG وWebP.",
 };
 
@@ -53,7 +59,7 @@ function describeFailure(status: number, raw: unknown): string {
   const messages = (Array.isArray(raw) ? raw : [raw]).filter((item): item is string => typeof item === "string");
   if (status === 429) return "محاولات كثيرة. انتظر دقيقة ثم حاول مجدداً.";
   if (status === 413) return "الملف كبير. الحد الأقصى 10 ميغابايت.";
-  if (status >= 500) return "الخادم غير متاح حالياً. حاول بعد قليل.";
+  if (status >= 500 && !messages.some(message => KNOWN_MESSAGES[message])) return "الخادم غير متاح حالياً. حاول بعد قليل.";
   for (const message of messages) {
     if (KNOWN_MESSAGES[message]) return KNOWN_MESSAGES[message];
     const invalid = INVALID_FIELDS.find(([pattern]) => pattern.test(message));

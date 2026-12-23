@@ -9,10 +9,12 @@ import { Avatar, Button, Header, IconName, mediaSource, T } from "../components/
 import { lastSeen, timeAgo } from "../format";
 import { colors, fonts, shared } from "../theme";
 import { handle, Person } from "../types";
+import { PersonReels, Viewing } from "./Reels";
 import { StatusViewer } from "./Status";
 
-export function ContactScreen({ waslId, token, notify, onBack, onMessage, onCall, onBlocked }: {
+export function ContactScreen({ waslId, token, notify, onBack, onMessage, onCall, onBlocked, reelVersion, onReel }: {
   waslId: string; token: string; notify: (message: string) => void; onBack: () => void; onMessage: () => void; onCall: (video: boolean) => void; onBlocked: () => void;
+  reelVersion: number; onReel: (viewing: Viewing) => void;
 }) {
   const [person, setPerson] = useState<Person | null>(null);
   const [failed, setFailed] = useState(false);
@@ -63,6 +65,7 @@ export function ContactScreen({ waslId, token, notify, onBack, onMessage, onCall
           <Action icon="call" label="اتصال" onPress={() => onCall(false)} />
           <Action icon="videocam" label="فيديو" onPress={() => onCall(true)} />
         </View>}
+        {!person.blockedByMe && <View style={{ paddingBottom: 16 }}><PersonReels waslId={waslId} token={token} version={reelVersion} notify={notify} onOpen={onReel} /></View>}
         <View style={{ paddingHorizontal: 16, gap: 12 }}>
           {!!person.bio && <View style={[shared.card, styles.box]}><T style={styles.label}>النبذة</T><T>{person.bio}</T></View>}
           {!!person.links.length && <View style={[shared.card, styles.box]}><T style={styles.label}>الروابط</T>
