@@ -361,7 +361,7 @@ test("WASL API end to end", async (t) => {
 
     const seen = async (token, query = "") => (await call(`/reels${query}`, { token })).data.items;
     const [reel] = await seen(bob.token);
-    assert.deepEqual([reel.id, reel.caption, reel.durationMs, reel.mine, reel.author.username, reel.author.following], [id, "رحلة #حلب", 15_000, false, `alice_${run}`, false]);
+    assert.deepEqual([reel.id, reel.caption, reel.durationMs, reel.mine, reel.author.waslId, reel.author.following], [id, "رحلة #حلب", 15_000, false, alice.waslId, false]);
     const part = await fetch(BASE + reel.videoUrl, { headers: { Authorization: `Bearer ${bob.token}`, Range: "bytes=100-199" } });
     assert.equal(part.status, 206);
     assert.equal(part.headers.get("content-type"), "video/mp4");

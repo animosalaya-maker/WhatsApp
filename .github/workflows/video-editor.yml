@@ -1,0 +1,58 @@
+name: WASL video editor
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["wasl-**"]
+    paths: ["apps/mobile/modules/video-studio/**", ".github/workflows/video-editor.yml"]
+
+jobs:
+  device-test:
+    name: Real exports on an Android device
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - run: npm ci --no-audit --no-fund
+      - name: Make the sample clips
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          mkdir -p apps/mobile/modules/video-studio/android/src/androidTest/assets && cd "$_"
+          x264="-c:v libx264 -pix_fmt yuv420p -profile:v main -g 30"
+          ffmpeg -v error -f lavfi -i "color=red:s=640x720:r=60,pad=1280:720:0:0:blue" -f lavfi -i "sine=440:r=44100" -t 5 $x264 -c:a aac -ac 1 wide.mp4
+          ffmpeg -v error -f lavfi -i "color=lime:s=540x960:r=30" -t 3 $x264 tall.mp4
+          ffmpeg -v error -f lavfi -i "sine=880:r=48000" -t 1 -ac 2 music.mp3
+      - name: Generate the Android project
+        working-directory: apps/mobile
+        run: |
+          npx expo prebuild --platform android --no-install
+          sed -i 's|entryFile = .*|entryFile = file("$projectRoot/index.js")|' android/app/build.gradle
+          cd "$GITHUB_WORKSPACE"; grep -RIl --exclude-dir=build --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1\.9\.24' apps/mobile/android node_modules | xargs sed -i 's/1\.9\.24/1.9.25/g'
+        env: { CI: 1 }
+      - name: Build the tests
+        working-directory: apps/mobile/android
+        run: ./gradlew :video-studio:assembleDebugAndroidTest --no-daemon -PreactNativeArchitectures=x86_64
+      - name: Allow hardware acceleration
+        run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Run on a device
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb logcat -c
+            adb install -r -t "$(find apps/mobile/modules/video-studio/android/build/outputs/apk/androidTest -name '*.apk' | head -1)"
+            adb shell am instrument -w -r com.wasl.studio.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/result.txt
+            adb logcat -d > /tmp/logcat.txt
+            grep -E 'WASLFRAME' /tmp/logcat.txt | sed 's/.*WASLFRAME *: //' || true
+            grep -E 'WaslStudio|AndroidRuntime' /tmp/logcat.txt | head -60 || true
+            grep -q '^OK (' /tmp/result.txt
