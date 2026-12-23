@@ -2,7 +2,7 @@
   "expo": {
     "name": "WASL",
     "slug": "wasl",
-    "version": "0.2.2",
+    "version": "0.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "ios": {
@@ -17,12 +17,17 @@
     "android": {
       "package": "com.wasl.app",
       "softwareKeyboardLayoutMode": "pan",
-      "versionCode": 4,
+      "versionCode": 5,
       "allowBackup": false,
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.RECORD_AUDIO",
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.WAKE_LOCK",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_CONNECT"
       ],
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -46,7 +51,8 @@
           "image": "./assets/splash.png",
           "imageWidth": 200
         }
-      ]
+      ],
+      "./plugins/with-screen-share"
     ],
     "extra": {
       "supportsRTL": true,

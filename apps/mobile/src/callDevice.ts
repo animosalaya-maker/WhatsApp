@@ -1,0 +1,37 @@
+import { AppState, PermissionsAndroid, Platform } from "react-native";
+import { requireOptionalNativeModule } from "expo-modules-core";
+import InCallManager from "react-native-incall-manager";
+
+type NativeCallService = { start(title: string, text: string): void; stop(): void; showIncoming(title: string, text: string): void; hideIncoming(): void };
+const service = requireOptionalNativeModule<NativeCallService>("CallService");
+
+/** Asks once for what makes calls pleasant. A refusal never prevents the call. */
+export async function prepareCallPermissions() {
+  if (Platform.OS !== "android") return;
+  const version = Number(Platform.Version);
+  const wanted = [
+    ...(version >= 33 ? [PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS] : []),
+    ...(version >= 31 ? [PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT] : []),
+  ];
+  if (wanted.length) await PermissionsAndroid.requestMultiple(wanted).catch(() => undefined);
+}
+
+/** Sound routing and notices are helpers: if the phone refuses one, the call goes on. */
+const safely = (action: () => void) => { try { action(); } catch (error) { console.warn("WASL call helper failed", error); } };
+
+export const callAudio = {
+  begin(video: boolean, ringback: boolean) { safely(() => InCallManager.start({ media: video ? "video" : "audio", ringback: ringback ? "_DTMF_" : "" })); },
+  answered() { safely(() => InCallManager.stopRingback()); },
+  speaker(on: boolean) { safely(() => InCallManager.setForceSpeakerphoneOn(on)); },
+  end() { safely(() => InCallManager.stop()); },
+};
+
+export const callNotice = {
+  ring(name: string, video: boolean) {
+    safely(() => InCallManager.startRingtone("_DEFAULT_", [0, 1000, 1500], "", 45));
+    if (AppState.currentState !== "active") safely(() => service?.showIncoming(name, video ? "مكالمة فيديو واردة" : "مكالمة صوتية واردة"));
+  },
+  stopRinging() { safely(() => InCallManager.stopRingtone()); safely(() => service?.hideIncoming()); },
+  ongoing(name: string) { safely(() => service?.start(name, "مكالمة جارية على وصل")); },
+  finished() { safely(() => service?.stop()); },
+};

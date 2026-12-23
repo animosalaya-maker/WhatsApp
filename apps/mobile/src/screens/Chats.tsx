@@ -8,9 +8,9 @@ import { cleanUsername, Conversation, inviteText, isUsername, Me, peerName } fro
 
 type Filter = "all" | "unread" | "favorite";
 
-export function ChatsScreen({ me, token, conversations, online, onOpen, onRefresh, onFavorite, onNewChat }: {
+export function ChatsScreen({ me, token, conversations, online, onOpen, onRefresh, onFavorite, onNewChat, onCalls }: {
   me: Me; token: string; conversations: Conversation[]; online: boolean;
-  onOpen: (item: Conversation) => void; onRefresh: () => Promise<void>; onFavorite: (item: Conversation) => void; onNewChat: () => void;
+  onOpen: (item: Conversation) => void; onRefresh: () => Promise<void>; onFavorite: (item: Conversation) => void; onNewChat: () => void; onCalls: () => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [searching, setSearching] = useState(false);
@@ -26,7 +26,7 @@ export function ChatsScreen({ me, token, conversations, online, onOpen, onRefres
   return (
     <View style={{ flex: 1 }}>
       <View style={styles.header}>
-        <IconButton name="create-outline" label="محادثة جديدة" onPress={onNewChat} />
+        <IconButton name="call-outline" label="المكالمات" color={colors.accent} onPress={onCalls} />
         <View style={{ flex: 1, alignItems: "center" }}>
           <T style={styles.brand}>WASL</T>
           {!online && <T style={styles.offline}>جارٍ الاتصال…</T>}

@@ -1,0 +1,24 @@
+apply plugin: 'com.android.library'
+
+group = 'com.wasl.call'
+version = '1.0.0'
+
+def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
+apply from: expoModulesCorePlugin
+applyKotlinExpoModulesCorePlugin()
+useCoreDependencies()
+
+def fromRoot = { name, fallback -> rootProject.ext.has(name) ? rootProject.ext.get(name) : fallback }
+
+android {
+  namespace "com.wasl.call"
+  compileSdkVersion fromRoot("compileSdkVersion", 35)
+  defaultConfig {
+    minSdkVersion fromRoot("minSdkVersion", 24)
+    targetSdkVersion fromRoot("targetSdkVersion", 34)
+  }
+}
+
+dependencies {
+  implementation "androidx.core:core-ktx:1.13.1"
+}

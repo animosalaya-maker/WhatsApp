@@ -31,3 +31,11 @@ export function preview(message?: Message | null) {
   const type = attachmentsOf(message)[0]?.mimeType ?? "";
   return type.startsWith("audio/") ? "🎤 رسالة صوتية" : type.startsWith("image/") ? "📷 صورة" : "📄 ملف";
 }
+
+export function timeAgo(value: string) {
+  const minutes = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60_000));
+  if (minutes < 1) return "الآن";
+  if (minutes < 60) return minutes === 1 ? "قبل دقيقة" : minutes === 2 ? "قبل دقيقتين" : `قبل ${minutes} ${minutes <= 10 ? "دقائق" : "دقيقة"}`;
+  const hours = Math.floor(minutes / 60);
+  return hours === 1 ? "قبل ساعة" : hours === 2 ? "قبل ساعتين" : `قبل ${hours} ${hours <= 10 ? "ساعات" : "ساعة"}`;
+}

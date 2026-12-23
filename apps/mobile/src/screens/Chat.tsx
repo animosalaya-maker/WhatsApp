@@ -15,15 +15,15 @@ import { Avatar, IconButton, IconName, mediaSource, T } from "../components/ui";
 import { VoicePlayer } from "../components/Voice";
 import { clock, dayKey, dayLabel, duration, fileSize, lastSeen } from "../format";
 import { colors, fonts, shared } from "../theme";
-import { Attachment, ATTACHMENT_BODY, attachmentsOf, Conversation, handle, Me, Message, peerName } from "../types";
+import { Attachment, ATTACHMENT_BODY, attachmentsOf, Conversation, Me, Message, peerName } from "../types";
 
 const MIN_VOICE_MS = 700;
 const MAX_VOICE_MS = 15 * 60_000 - 1000;
 type LocalFile = { uri: string; name: string; type: string };
 
-export function ChatScreen({ me, token, conversation, socket, ready, onBack, onBlocked, onChanged, notify }: {
-  me: Me; token: string; conversation: Conversation; socket: Socket | null; ready: boolean;
-  onBack: () => void; onBlocked: () => void; onChanged: () => void; notify: (message: string) => void;
+export function ChatScreen({ me, token, conversation, socket, ready, inCall, onBack, onProfile, onCall, onChanged, notify }: {
+  me: Me; token: string; conversation: Conversation; socket: Socket | null; ready: boolean; inCall: boolean;
+  onBack: () => void; onProfile: () => void; onCall: (video: boolean) => void; onChanged: () => void; notify: (message: string) => void;
 }) {
   const id = conversation.id;
   // Newest first: the list is inverted, so it opens at the latest message.
@@ -188,7 +188,7 @@ export function ChatScreen({ me, token, conversation, socket, ready, onBack, onB
   ]);
 
   async function startRecording() {
-    if (startingRef.current || recordingRef.current || uploading) return;
+    if (startingRef.current || recordingRef.current || uploading || inCall) return;
     startingRef.current = true;
     try {
       const permission = await Audio.requestPermissionsAsync();
@@ -249,28 +249,6 @@ export function ChatScreen({ me, token, conversation, socket, ready, onBack, onB
     ], { cancelable: true });
   }
 
-  function peerMenu() {
-    const waslId = conversation.peer?.waslId;
-    if (!waslId) return;
-    const report = () => {
-      const submit = (reason: string) => async () => {
-        try { await api("/safety/reports", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId, reason }) }); notify("تم إرسال البلاغ للمراجعة."); }
-        catch (e) { notify(errorMessage(e, "تعذّر إرسال البلاغ")); }
-      };
-      Alert.alert("سبب الإبلاغ", undefined, [
-        { text: "رسائل مزعجة", onPress: submit("SPAM") }, { text: "مضايقة", onPress: submit("HARASSMENT") }, { text: "محتوى غير لائق", onPress: submit("INAPPROPRIATE_CONTENT") },
-      ], { cancelable: true });
-    };
-    const block = () => Alert.alert("حظر المستخدم؟", "لن تتمكنا من مراسلة بعضكما.", [
-      { text: "إلغاء", style: "cancel" },
-      { text: "حظر", style: "destructive", onPress: async () => {
-        try { await api("/safety/blocks", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId }) }); onBlocked(); }
-        catch (e) { notify(errorMessage(e, "تعذّر حظر المستخدم")); }
-      } },
-    ]);
-    Alert.alert(peerName(conversation), conversation.peer?.username ? handle(conversation.peer.username) : undefined, [{ text: "إبلاغ", onPress: report }, { text: "حظر", style: "destructive", onPress: block }, { text: "إلغاء", style: "cancel" }], { cancelable: true });
-  }
-
   const subtitle = typing ? "يكتب الآن…" : presence?.online ? "متصل الآن" : lastSeen(presence?.lastSeenAt ?? null);
   const lastIndexOfDay = useMemo(() => {
     const seen = new Set<string>();
@@ -283,12 +261,15 @@ export function ChatScreen({ me, token, conversation, socket, ready, onBack, onB
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={styles.header}>
         <IconButton name="arrow-forward" label="رجوع" color={colors.accent} onPress={onBack} />
-        <Avatar name={peerName(conversation)} path={conversation.peer?.profile?.avatarUrl} token={token} size={42} />
-        <View style={{ flex: 1, marginStart: 10 }}>
-          <T numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 16 }}>{peerName(conversation)}</T>
-          {!!subtitle && <T numberOfLines={1} style={{ fontSize: 11, lineHeight: 17, color: typing || presence?.online ? colors.accent : colors.muted }}>{subtitle}</T>}
-        </View>
-        <IconButton name="ellipsis-vertical" label="خيارات المحادثة" onPress={peerMenu} />
+        <Pressable accessibilityRole="button" accessibilityLabel="فتح الملف الشخصي" onPress={onProfile} style={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
+          <Avatar name={peerName(conversation)} path={conversation.peer?.profile?.avatarUrl} token={token} size={42} />
+          <View style={{ flex: 1, marginStart: 10 }}>
+            <T numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 16 }}>{peerName(conversation)}</T>
+            {!!subtitle && <T numberOfLines={1} style={{ fontSize: 11, lineHeight: 17, color: typing || presence?.online ? colors.accent : colors.muted }}>{subtitle}</T>}
+          </View>
+        </Pressable>
+        <IconButton name="videocam-outline" label="مكالمة فيديو" color={colors.accent} onPress={() => onCall(true)} />
+        <IconButton name="call-outline" label="مكالمة صوتية" color={colors.accent} onPress={() => onCall(false)} />
       </View>
       {loading ? <ActivityIndicator color={colors.accent} style={{ flex: 1 }} /> : !messages.length ? (
         <View style={styles.empty}>

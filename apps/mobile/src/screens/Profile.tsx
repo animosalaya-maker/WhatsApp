@@ -66,13 +66,19 @@ export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common,
   const [name, setName] = useState(me.profile.displayName);
   const [username, setUsername] = useState(me.profile.username ?? "");
   const [bio, setBio] = useState(me.profile.bio ?? "");
+  const [phone, setPhone] = useState(me.profile.phone ?? "");
+  const [links, setLinks] = useState<string[]>(me.profile.links?.length ? me.profile.links : [""]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   async function save() {
+    // People type "example.com"; a link needs its scheme.
+    const clean = links.map(link => link.trim()).filter(Boolean).map(link => /^https?:\/\//i.test(link) ? link : `https://${link}`);
+    if (clean.some(link => !/^https?:\/\/[^\s/.]+\.[^\s]+$/i.test(link))) return setError("أحد الروابط غير صحيح.");
+    if (phone.trim() && !/^\+?[0-9\s()-]{7,20}$/.test(phone.trim())) return setError("رقم الهاتف غير صحيح.");
     setBusy(true); setError("");
     try {
-      onProfile(await api<Profile>("/me/profile", token, { method: "PATCH", body: JSON.stringify({ displayName: name.trim(), username, bio: bio.trim() }) }));
+      onProfile(await api<Profile>("/me/profile", token, { method: "PATCH", body: JSON.stringify({ displayName: name.trim(), username, bio: bio.trim(), phone: phone.trim(), links: clean }) }));
       onBack();
     } catch (e) { setError(errorMessage(e, "تعذّر حفظ الملف الشخصي")); setBusy(false); }
   }
@@ -87,6 +93,12 @@ export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common,
         <UsernameField value={username} onChange={setUsername} current={me.profile.username} />
         <T>النبذة</T>
         <TextInput accessibilityLabel="النبذة" value={bio} onChangeText={setBio} maxLength={160} multiline style={[shared.input, { minHeight: 96, textAlignVertical: "top" }]} />
+        <T>رقم الهاتف (اختياري)</T>
+        <TextInput accessibilityLabel="رقم الهاتف" value={phone} onChangeText={setPhone} maxLength={20} keyboardType="phone-pad" placeholder="+90 5xx xxx xx xx" placeholderTextColor={colors.muted} style={shared.input} />
+        <T style={{ color: colors.muted, fontSize: 12 }}>يظهر لمن راسلتهم، ويمكنك إخفاؤه من الإعدادات.</T>
+        <T>الروابط</T>
+        {links.map((link, index) => <TextInput key={index} accessibilityLabel={`رابط ${index + 1}`} value={link} onChangeText={value => setLinks(current => current.map((item, i) => i === index ? value : item))} maxLength={190} keyboardType="url" autoCapitalize="none" autoCorrect={false} placeholder="example.com" placeholderTextColor={colors.muted} style={[shared.input, { textAlign: "left" }]} />)}
+        {links.length < 5 && <Button title="إضافة رابط" outline icon="add" onPress={() => setLinks(current => [...current, ""])} />}
         {!!error && <T style={{ color: colors.danger }}>{error}</T>}
         <View style={{ height: 6 }} />
         <Button title="حفظ" busy={busy} disabled={name.trim().length < 2 || !isUsername(username)} onPress={() => { void save(); }} />
@@ -96,7 +108,7 @@ export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common,
 }
 
 const VISIBILITY: [Visibility, string][] = [["EVERYONE", "الجميع"], ["CONTACTS", "جهات الاتصال"], ["NOBODY", "لا أحد"]];
-const FIELDS: ["lastSeenVisibility" | "profileVisibility" | "aboutVisibility", string][] = [["lastSeenVisibility", "آخر ظهور ومتصل الآن"], ["profileVisibility", "الصورة والاسم"], ["aboutVisibility", "النبذة"]];
+const FIELDS: ["lastSeenVisibility" | "profileVisibility" | "aboutVisibility" | "phoneVisibility", string][] = [["lastSeenVisibility", "آخر ظهور ومتصل الآن"], ["profileVisibility", "الصورة والاسم"], ["aboutVisibility", "النبذة والروابط"], ["phoneVisibility", "رقم الهاتف"]];
 
 export function SettingsScreen({ token, notify, onBack, onLogout, onChanged }: Omit<Common, "me"> & { onBack: () => void; onLogout: () => void; onChanged: () => void }) {
   const [privacy, setPrivacy] = useState<PrivacySettings | null>(null);

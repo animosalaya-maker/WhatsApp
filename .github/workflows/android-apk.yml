@@ -27,7 +27,7 @@ env:
 
 jobs:
   build-android-apk:
-    name: Build installable Android debug APK
+    name: Build installable Android APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -50,11 +50,11 @@ jobs:
         run: |
           if [ -z "$EXPO_PUBLIC_API_URL" ] && [ "$GITHUB_EVENT_NAME" = push ]; then
             echo "::warning::WASL_API_URL is not set. This APK cannot register or log in."
-            echo "APK_NAME=wasl-android-debug-NO-SERVER" >> "$GITHUB_ENV"
+            echo "APK_NAME=wasl-android-NO-SERVER" >> "$GITHUB_ENV"
           else
             node apps/mobile/scripts/check-api-url.mjs
             curl --fail --silent --show-error --max-time 20 "${EXPO_PUBLIC_API_URL%/}/health/ready"
-            echo "APK_NAME=wasl-android-debug" >> "$GITHUB_ENV"
+            echo "APK_NAME=wasl-android" >> "$GITHUB_ENV"
           fi
 
       - name: Install dependencies
@@ -70,26 +70,6 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           sed -i 's|entryFile = .*|entryFile = file("$projectRoot/index.js")|' app/build.gradle
-
-      - name: Bundle JavaScript inside the debug APK
-        working-directory: apps/mobile/android
-        shell: bash
-        run: |
-          echo '--- Configure React Native to embed JS in debug APK ---'
-          grep -n 'debuggableVariants' app/build.gradle
-          if ! grep -q 'debuggableVariants' app/build.gradle; then
-            echo 'Expected Expo React Native debuggableVariants setting was not generated.'
-            exit 1
-          fi
-          # Expo's generated Gradle file comments out this option; the React Native
-          # plugin defaults to treating "debug" as Metro-served and skips bundling.
-          # Add an explicit empty list so debug APKs embed index.android.bundle.
-          sed -i '/^react {[[:space:]]*$/a\\    debuggableVariants = []' app/build.gradle
-          grep -n 'debuggableVariants' app/build.gradle
-          if ! grep -q '^    debuggableVariants = \[\]' app/build.gradle; then
-            echo 'Debug variant is not configured to embed the JS bundle.'
-            exit 1
-          fi
 
       - name: Align Kotlin with Compose compiler
         working-directory: apps/mobile/android
@@ -122,14 +102,15 @@ jobs:
           echo '--- gradle properties ---'
           cat gradle.properties
 
-      - name: Build debug APK
+      # Release code, signed with the standard development key: installable by hand, not for Google Play.
+      - name: Build release APK
         working-directory: apps/mobile/android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Verify APK contents
         shell: bash
         run: |
-          apk=apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          apk=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
           unzip -p "$apk" assets/index.android.bundle > /tmp/bundle.js
           test "$(stat -c %s /tmp/bundle.js)" -gt 500000 || { echo 'JavaScript bundle is missing.'; exit 1; }
           if grep -aq 'localhost:4000' /tmp/bundle.js; then echo 'Bundle contains a localhost API address.'; exit 1; fi
@@ -139,14 +120,17 @@ jobs:
           keytool -printcert -jarfile "$apk" 2>/dev/null | grep -E "SHA1|SHA256" || "$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)" verify --print-certs "$apk" | grep SHA-1
           aapt="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)"
           "$aapt" dump badging "$apk" | grep -E '^(package|sdkVersion|targetSdkVersion|uses-permission)'
-          (cd "$(dirname "$apk")" && sha256sum app-debug.apk | tee app-debug.apk.sha256)
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/manifest.txt
+          for service in com.wasl.call.CallService com.oney.WebRTCModule.MediaProjectionService; do grep -q "$service" /tmp/manifest.txt || { echo "$service is missing."; exit 1; }; done
+          if grep -E 'usesCleartextTraffic.*0xffffffff|debuggable.*0xffffffff' /tmp/manifest.txt; then echo 'Release must not be debuggable or allow plain HTTP.'; exit 1; fi
+          (cd "$(dirname "$apk")" && sha256sum app-release.apk | tee app-release.apk.sha256)
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.APK_NAME }}
           path: |
-            apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
-            apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk.sha256
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
           if-no-files-found: error
           retention-days: 14

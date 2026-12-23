@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityIndicator, BackHandler, Pressable, StatusBar, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Cairo_400Regular, Cairo_600SemiBold, Cairo_700Bold, useFonts } from "@expo-google-fonts/cairo";
@@ -11,16 +11,21 @@ import { API_URL, SOCKET_URL } from "./src/config";
 import { LogoStack, Wave } from "./src/components/Logo";
 import { Button, IconName, T } from "./src/components/ui";
 import { AuthScreen, ChooseUsernameScreen } from "./src/screens/Auth";
+import { CallEngine, CallPeer } from "./src/call";
+import { CallScreen } from "./src/screens/Call";
+import { CallsScreen } from "./src/screens/Calls";
+import { ContactScreen } from "./src/screens/Contact";
+import { StatusScreen } from "./src/screens/Status";
 import { ChatScreen } from "./src/screens/Chat";
 import { ChatsScreen, NewChatSheet } from "./src/screens/Chats";
 import { EditProfileScreen, ProfileScreen, SettingsScreen } from "./src/screens/Profile";
 import { colors, fonts } from "./src/theme";
-import { Conversation, Me, Profile } from "./src/types";
+import { Conversation, Me, personName, Profile } from "./src/types";
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 const SESSION_KEY = "wasl_session";
 type Tab = "chats" | "status" | "reels" | "profile";
-type Page = "tabs" | "edit" | "settings";
+type Page = "tabs" | "edit" | "settings" | "calls";
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({ Cairo_400Regular, Cairo_600SemiBold, Cairo_700Bold });
@@ -51,6 +56,9 @@ function Wasl() {
   const [newChat, setNewChat] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
+  const [contact, setContact] = useState(false);
+  const [engine] = useState(() => new CallEngine());
+  const call = useSyncExternalStore(engine.subscribe, engine.getState);
   const activeId = useRef<string | null>(null);
   activeId.current = active?.id ?? null;
 
@@ -58,9 +66,10 @@ function Wasl() {
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(""), 4500); return () => clearTimeout(timer); }, [toast]);
 
   const clearSession = useCallback(async () => {
+    engine.dispose();
     await SecureStore.deleteItemAsync(SESSION_KEY).catch(() => undefined);
-    setToken(""); setMe(null); setActive(null); setConversations([]); setTab("chats"); setPage("tabs"); setError("");
-  }, []);
+    setToken(""); setMe(null); setActive(null); setContact(false); setConversations([]); setTab("chats"); setPage("tabs"); setError("");
+  }, [engine]);
 
   const loadConversations = useCallback(async () => {
     const rows = await api<Conversation[]>("/conversations", token);
@@ -106,21 +115,25 @@ function Wasl() {
     });
     connection.on("conversation:activity", reload);
     connection.on("message:read_receipt", reload);
+    const detach = engine.attach(connection);
     setSocket(connection);
-    return () => { connection.off(); connection.disconnect(); setSocket(null); setReady(false); };
-  }, [token, loadConversations, clearSession]);
+    return () => { detach(); connection.off(); connection.disconnect(); setSocket(null); setReady(false); };
+  }, [token, loadConversations, clearSession, engine]);
 
-  const closeChat = useCallback(() => { setActive(null); activeId.current = null; void refresh(); }, [refresh]);
+  const closeChat = useCallback(() => { setActive(null); setContact(false); activeId.current = null; void refresh(); }, [refresh]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      // The call stays on screen; leaving the app keeps it running.
+      if (engine.state) return false;
+      if (contact) { setContact(false); return true; }
       if (active) { closeChat(); return true; }
       if (page !== "tabs") { setPage("tabs"); return true; }
       if (me && tab !== "chats") { setTab("chats"); return true; }
       return false;
     });
     return () => subscription.remove();
-  }, [active, page, tab, me, closeChat]);
+  }, [active, contact, page, tab, me, closeChat, engine]);
 
   async function signedIn(next: string) {
     await SecureStore.setItemAsync(SESSION_KEY, next, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
@@ -158,6 +171,11 @@ function Wasl() {
     } catch (e) { notify(errorMessage(e, "تعذّر حفظ المفضلة")); }
   }
 
+  const placeCall = (conversationId: string, peer: CallPeer, video: boolean) => {
+    if (!ready) return notify("لا يوجد اتصال بالخادم الآن.");
+    void engine.start(conversationId, peer, video);
+  };
+  const callActive = (video: boolean) => { if (active) placeCall(active.id, { name: personName(active.peer), username: active.peer?.username, avatarUrl: active.peer?.profile?.avatarUrl }, video); };
   const updateProfile = (profile: Profile) => setMe(current => current && { ...current, profile });
   const showNewChat = () => { setStartError(""); setNewChat(true); };
 
@@ -167,18 +185,21 @@ function Wasl() {
 
   return (
     <View style={{ flex: 1 }}>
-      {active ? <ChatScreen key={active.id} me={me} token={token} conversation={active} socket={socket} ready={ready} onBack={closeChat} onBlocked={closeChat} onChanged={() => { void loadConversations().catch(() => undefined); }} notify={notify} />
+      {active && contact && active.peer ? <ContactScreen waslId={active.peer.waslId} token={token} notify={notify} onBack={() => setContact(false)} onMessage={() => setContact(false)} onCall={callActive} onBlocked={closeChat} />
+        : active ? <ChatScreen key={active.id} me={me} token={token} conversation={active} socket={socket} ready={ready} inCall={!!call && call.phase !== "ended"} onBack={closeChat} onProfile={() => setContact(true)} onCall={callActive} onChanged={() => { void loadConversations().catch(() => undefined); }} notify={notify} />
         : page === "edit" ? <EditProfileScreen me={me} token={token} onProfile={updateProfile} onBack={() => setPage("tabs")} />
         : page === "settings" ? <SettingsScreen token={token} notify={notify} onBack={() => setPage("tabs")} onLogout={() => { void logout(); }} onChanged={() => { void refresh(); }} />
+        : page === "calls" ? <CallsScreen token={token} socket={socket} notify={notify} onBack={() => setPage("tabs")} onCall={(item, video) => placeCall(item.conversationId, { name: personName(item.peer), username: item.peer.username, avatarUrl: item.peer.profile?.avatarUrl }, video)} />
         : <>
           <View style={{ flex: 1 }}>
-            {tab === "chats" ? <ChatsScreen me={me} token={token} conversations={conversations} online={ready} onOpen={open} onRefresh={refresh} onFavorite={item => { void toggleFavorite(item); }} onNewChat={showNewChat} />
+            {tab === "chats" ? <ChatsScreen me={me} token={token} conversations={conversations} online={ready} onOpen={open} onRefresh={refresh} onFavorite={item => { void toggleFavorite(item); }} onNewChat={showNewChat} onCalls={() => setPage("calls")} />
               : tab === "profile" ? <ProfileScreen me={me} token={token} notify={notify} onProfile={updateProfile} onEdit={() => setPage("edit")} onSettings={() => setPage("settings")} />
-              : <InProgress icon={tab === "status" ? "aperture-outline" : "film-outline"} title={tab === "status" ? "الحالة" : "ريلز WASL"} />}
+              : tab === "status" ? <StatusScreen me={me} token={token} notify={notify} /> : <InProgress icon="film-outline" title="ريلز WASL" />}
           </View>
           <TabBar tab={tab} onTab={setTab} onAdd={showNewChat} />
         </>}
       <NewChatSheet me={me} open={newChat} busy={starting} error={startError} onClose={() => setNewChat(false)} onStart={username => { void startChat(username); }} />
+      {call && <CallScreen call={call} engine={engine} token={token} notify={notify} />}
       {!!toast && <Pressable accessibilityLiveRegion="polite" onPress={() => setToast("")} style={[styles.toast, { bottom: active ? 80 : 92 }]}><T style={{ textAlign: "center" }}>{toast}</T></Pressable>}
     </View>
   );
@@ -244,5 +265,5 @@ const styles = StyleSheet.create({
   tabs: { height: 70, flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.background },
   tab: { flex: 1, height: "100%", alignItems: "center", justifyContent: "center" },
   add: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center", marginHorizontal: 6 },
-  toast: { position: "absolute", start: 16, end: 16, padding: 12, borderRadius: 14, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.accentDark },
+  toast: { zIndex: 60, elevation: 60, position: "absolute", start: 16, end: 16, padding: 12, borderRadius: 14, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.accentDark },
 });

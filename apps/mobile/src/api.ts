@@ -31,6 +31,8 @@ const KNOWN_MESSAGES: Record<string, string> = {
   "You cannot start a direct conversation with yourself.": "لا يمكنك بدء محادثة مع نفسك.",
   "Conversation not found.": "المحادثة غير متاحة.",
   "Message not found.": "الرسالة غير موجودة.",
+  "Status text is too long.": "النص طويل. الحد 500 حرف.",
+  "Too many active statuses.": "وصلت للحد الأقصى من الحالات اليوم.",
   "User is already blocked.": "المستخدم محظور مسبقاً.",
   "You have already reported this user recently.": "لقد أبلغت عن هذا المستخدم مؤخراً.",
   "Only JPEG, PNG, WebP images, PDF documents and voice messages are supported.": "الملفات المدعومة: صور JPEG وPNG وWebP وملفات PDF والرسائل الصوتية.",
@@ -42,6 +44,8 @@ const INVALID_FIELDS: [RegExp, string][] = [
   [/^password /, "كلمة المرور يجب أن تكون بين 10 و128 حرفاً."],
   [/^displayName /, "الاسم الظاهر يجب أن يكون بين حرفين و60 حرفاً."],
   [/^username /, "المعرّف غير متوفر: من 5 إلى 24 حرفاً إنجليزياً أو رقماً أو _."],
+  [/^phone /, "رقم الهاتف غير صحيح."],
+  [/links /, "أحد الروابط غير صحيح."],
   [/^targetWaslId /, "معرّف WASL غير صحيح. الشكل: WASL-XXXXXXXXXXXX"],
 ];
 
