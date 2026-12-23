@@ -87,8 +87,11 @@ class Exporter(private val context: Context) {
     }
     val sequences = mutableListOf(EditedMediaItemSequence.Builder(clips).build())
     project.music?.takeIf { it.volume > 0f }?.let { music ->
-      val track = EditedMediaItem.Builder(item(music.uri, music.startMs, null)).setRemoveVideo(true).setEffects(Effects(listOf(volume(music.volume)), emptyList())).build()
-      sequences += EditedMediaItemSequence.Builder(track).setIsLooping(true).build()
+      // Not a looping sequence: Media3 1.5 ignores the speed when it decides how long to repeat it.
+      val parts = project.musicParts().map { part ->
+        EditedMediaItem.Builder(item(music.uri, part.first, part.last + 1)).setRemoveVideo(true).setEffects(Effects(listOf(volume(music.volume)), emptyList())).build()
+      }
+      if (parts.isNotEmpty()) sequences += EditedMediaItemSequence.Builder(parts).build()
     }
     return Composition.Builder(sequences)
       // Silence where a clip has no sound: otherwise clips with and without sound could not be joined.
@@ -97,8 +100,8 @@ class Exporter(private val context: Context) {
       .build()
   }
 
-  private fun item(uri: String, startMs: Long, endMs: Long?) = MediaItem.Builder().setUri(uri).setClippingConfiguration(
-    MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).apply { endMs?.let { setEndPositionMs(it) } }.build(),
+  private fun item(uri: String, startMs: Long, endMs: Long) = MediaItem.Builder().setUri(uri).setClippingConfiguration(
+    MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).setEndPositionMs(endMs).build(),
   ).build()
 
   /** Always stereo, whatever the phone recorded. */

@@ -110,7 +110,7 @@ export function toProject(edit: Edit, forExport: boolean): string {
     clips: edit.clips.map(({ uri, startMs, endMs }) => ({ uri, startMs, endMs })),
     speed: edit.speed, volume: edit.volume, fill: edit.fill, mirror: edit.mirror, motion: edit.motion,
     matrix: isNeutral(adjust) ? null : colourMatrix(adjust),
-    music: edit.music && { uri: edit.music.uri, startMs: edit.music.startMs, volume: edit.music.volume },
+    music: edit.music && { uri: edit.music.uri, startMs: edit.music.startMs, durationMs: Math.floor(edit.music.durationMs), volume: edit.music.volume },
     // While editing, the app draws the text itself so it can be dragged.
     labels: forExport ? edit.labels.map(({ text, x, y, size, color, box }) => ({ text, x, y, size, color: androidColour(color), box, font: LABEL_FONT })) : [],
   });

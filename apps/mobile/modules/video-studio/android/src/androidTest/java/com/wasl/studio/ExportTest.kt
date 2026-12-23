@@ -109,12 +109,14 @@ class ExportTest {
   @Test fun appliesSpeedMirrorColourMotionAndMusic() {
     val grey = "[0.2126,0.2126,0.2126,0, 0.7152,0.7152,0.7152,0, 0.0722,0.0722,0.0722,0, 0,0,0,1]"
     val wide = sample("wide.mp4")
-    val fast = export("""{"clips":[{"uri":"$wide","startMs":0,"endMs":4000}],"speed":2,"volume":0,"mirror":true,"fill":true,"music":{"uri":"${sample("music.mp3")}","startMs":200,"volume":0.8}}""")
+    val fast = export("""{"clips":[{"uri":"$wide","startMs":0,"endMs":4000}],"speed":2,"volume":0,"mirror":true,"fill":true,"music":{"uri":"${sample("music.mp3")}","startMs":200,"durationMs":1000,"volume":0.8}}""")
     assertEquals(2000.0, Media.probe(context, fast)["durationMs"] as Double, 150.0)
     val turned = picture(fast, 1000.0, "mirror")
     near(Color.BLUE, turned.getPixel(turned.width / 8, turned.height / 2), "mirrored left")
     near(Color.RED, turned.getPixel(turned.width * 7 / 8, turned.height / 2), "mirrored right")
     assertTrue("The short music must repeat until the end", loudness(fast, 1500, 1900) > 2000)
+    val slowed = export("""{"clips":[{"uri":"$wide","startMs":0,"endMs":1000},{"uri":"${sample("tall.mp4")}","startMs":0,"endMs":500}],"speed":0.5,"music":{"uri":"${sample("music.mp3")}","startMs":0,"durationMs":1000,"volume":1}}""")
+    assertEquals(3000.0, Media.probe(context, slowed)["durationMs"] as Double, 150.0)
     val plain = export("""{"clips":[{"uri":"$wide","startMs":0,"endMs":1500}],"motion":"swing","matrix":$grey}""")
     val pixel = picture(plain, 700.0, "grey").let { it.getPixel(it.width / 4, it.height / 2) }
     assertTrue("Not grey: ${Integer.toHexString(pixel)}", maxOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel)) - minOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel)) < 14)
