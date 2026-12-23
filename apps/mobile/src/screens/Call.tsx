@@ -25,7 +25,7 @@ export function CallScreen({ call, engine, token, notify }: { call: CallState; e
 
   return (
     <View style={styles.page}>
-      {call.remote && <View style={[StyleSheet.absoluteFill, !showRemote && { opacity: 0 }]} pointerEvents="none">
+      {showRemote && <View style={StyleSheet.absoluteFill} pointerEvents="none">
         <RTCView streamURL={(call.remote as any).toURL()} style={{ flex: 1 }} objectFit={call.peerSharing ? "contain" : "cover"} zOrder={0} />
       </View>}
       <Pressable accessibilityLabel="إظهار أزرار المكالمة أو إخفاؤها" style={StyleSheet.absoluteFill} onPress={() => setControls(value => !value)} />

@@ -2,7 +2,7 @@
 
 WASL is its own Coolify project on the existing Hetzner server. It has its own containers, database, volumes
 and password, and has memory limits so it cannot starve the other projects.
-Only the call relay (`wasl-turn`) publishes ports: 3478 TCP/UDP and 49160-49219 UDP.
+Only the call relay (`wasl-turn`) is reachable without the proxy; it uses the host network: 3478 TCP/UDP and 49160-49219 UDP.
 
 ```
 Android app ──HTTPS/WSS──> Coolify proxy ──> wasl-api :4000 ──> wasl-db (PostgreSQL 16)

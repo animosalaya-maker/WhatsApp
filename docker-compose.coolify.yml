@@ -61,7 +61,11 @@ services:
       - -n
       - --log-file=stdout
       - --listening-port=3478
-      - --external-ip=${TURN_HOST}
+      # Directly on the server's public address: behind Docker's address translation the relay cannot
+      # reach itself, and a call where both people need it would have no sound.
+      - --listening-ip=${TURN_HOST}
+      - --relay-ip=${TURN_HOST}
+      - --no-tcp-relay
       - --min-port=49160
       - --max-port=49219
       - --use-auth-secret
@@ -85,10 +89,7 @@ services:
       - --denied-peer-ip=::1
       - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
       - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
-    ports:
-      - "3478:3478/udp"
-      - "3478:3478/tcp"
-      - "49160-49219:49160-49219/udp"
+    network_mode: host
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
     logging: *logging

@@ -53,10 +53,10 @@ jobs:
           # A documentation address: the relay refuses private ones such as the runner's own.
           sudo ip addr add 203.0.113.10/32 dev lo
           echo "TURN_HOST=203.0.113.10" >> "$GITHUB_ENV"
-      - name: Only the call relay may publish ports
+      - name: Only the call relay may be reachable without the proxy
         run: |
           docker compose -f docker-compose.coolify.yml config --format json > /tmp/compose.json
-          test "$(jq -r '[.services | to_entries[] | select(.value.ports) | .key] | join(",")' /tmp/compose.json)" = wasl-turn
+          test "$(jq -r '[.services | to_entries[] | select(.value.ports or .value.network_mode == "host") | .key] | join(",")' /tmp/compose.json)" = wasl-turn
           test "$(jq '[.services[] | select(.container_name)] | length' /tmp/compose.json)" = 0
       - name: Build, migrate and start
         run: docker compose up -d --build --wait --wait-timeout 300 wasl-api

@@ -154,12 +154,12 @@ export class CallEngine {
     if (this.pc) return;
     const pc: any = new RTCPeerConnection({ iceServers: this.iceServers });
     this.pc = pc;
-    const remote = new MediaStream();
     pc.addEventListener("icecandidate", (event: any) => { if (event.candidate && this.pc === pc) this.signal({ type: "candidate", candidate: event.candidate.toJSON?.() ?? event.candidate }); });
     pc.addEventListener("track", (event: any) => {
-      if (this.pc !== pc || !event.track) return;
-      remote.addTrack(event.track);
-      this.set({ remote });
+      // Sound plays by itself. Android's view looks for a picture only once, when it receives a stream,
+      // so the stream must already contain the picture.
+      if (this.pc !== pc || event.track?.kind !== "video") return;
+      this.set({ remote: new MediaStream([event.track]) });
     });
     pc.addEventListener("connectionstatechange", () => { if (this.pc === pc) this.onConnection(pc.connectionState); });
     this.watch();
