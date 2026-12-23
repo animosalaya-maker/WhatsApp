@@ -2,7 +2,7 @@
   "expo": {
     "name": "WASL",
     "slug": "wasl",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "ios": {
@@ -17,7 +17,7 @@
     "android": {
       "package": "com.wasl.app",
       "softwareKeyboardLayoutMode": "pan",
-      "versionCode": 5,
+      "versionCode": 6,
       "allowBackup": false,
       "permissions": [
         "android.permission.INTERNET",
@@ -57,6 +57,10 @@
     "extra": {
       "supportsRTL": true,
       "forcesRTL": true
+    },
+    "androidNavigationBar": {
+      "backgroundColor": "#030709",
+      "barStyle": "light-content"
     }
   }
 }
