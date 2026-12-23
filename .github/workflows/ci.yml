@@ -59,9 +59,12 @@ jobs:
           test "$(jq -r '[.services | to_entries[] | select(.value.ports or .value.network_mode == "host") | .key] | join(",")' /tmp/compose.json)" = wasl-turn
           test "$(jq '[.services[] | select(.container_name)] | length' /tmp/compose.json)" = 0
       - name: Build, migrate and start
-        run: docker compose up -d --build --wait --wait-timeout 300 wasl-api
+        # Coolify creates every container before it starts any, which also decides who owns a new volume.
+        run: docker compose build --quiet && docker compose create && docker compose up -d --wait --wait-timeout 300 wasl-api
       - name: Check that the schema matches the migrations
         run: docker compose run --rm wasl-migrate npm --workspace @wasl/api exec -- prisma migrate status
+      - name: The API can store photos
+        run: docker compose exec -T wasl-api sh -c 'ls -ld /var/lib/wasl/media; touch /var/lib/wasl/media/check && rm /var/lib/wasl/media/check'
       - name: Call relay accepts its own credentials and rejects others
         run: |
           docker compose up -d wasl-turn; sleep 3
