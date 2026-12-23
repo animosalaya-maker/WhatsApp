@@ -7,15 +7,16 @@ import { errorMessage } from "../api";
 import { Slider } from "../components/Slider";
 import { Button, Chip, Header, IconButton, IconName, T } from "../components/ui";
 import { duration } from "../format";
+import { fromLeft, leftToRight } from "../physical";
 import { deleteLocal, publishReel } from "../reels";
 import { Adjust, Clip, clipAt, Edit, EMPTY_EDIT, FILTERS, finalLength, Label, MAX_REEL_MS, MIN_CLIP_MS, MOTIONS, move, NEUTRAL, sourceLength, SPEEDS, split, TEXT_COLORS, toProject, trim } from "../studio";
 import { studio, StudioPreview } from "../studioNative";
 import { colors, fonts, shared } from "../theme";
 
-type Tool = "cut" | "text" | "filter" | "adjust" | "motion" | "music" | "sound";
+type Tool = "cut" | "text" | "filter" | "adjust" | "motion" | "music" | "sound" | "speed";
 const TOOLS: { key: Tool; label: string; icon: IconName }[] = [
-  { key: "cut", label: "قص", icon: "cut-outline" }, { key: "text", label: "نص", icon: "text" }, { key: "filter", label: "فلاتر", icon: "color-filter-outline" },
-  { key: "adjust", label: "تصحيح", icon: "options-outline" }, { key: "motion", label: "تأثيرات", icon: "sparkles-outline" }, { key: "music", label: "موسيقى", icon: "musical-notes-outline" }, { key: "sound", label: "السرعة", icon: "speedometer-outline" },
+  { key: "cut", label: "قص", icon: "cut-outline" }, { key: "sound", label: "الصوت", icon: "volume-high-outline" }, { key: "text", label: "نص", icon: "text" }, { key: "filter", label: "فلاتر", icon: "color-filter-outline" },
+  { key: "adjust", label: "تصحيح", icon: "options-outline" }, { key: "motion", label: "تأثيرات", icon: "sparkles-outline" }, { key: "music", label: "موسيقى", icon: "musical-notes-outline" }, { key: "speed", label: "السرعة", icon: "speedometer-outline" },
 ];
 const CORRECTIONS: { key: keyof Adjust; label: string }[] = [
   { key: "brightness", label: "الإضاءة" }, { key: "contrast", label: "التباين" }, { key: "saturation", label: "التشبّع" }, { key: "warmth", label: "الحرارة" }, { key: "tint", label: "الصبغة" }, { key: "fade", label: "البهتان" },
@@ -139,6 +140,8 @@ export function ReelEditor({ token, paused, notify, onClose, onPublished }: { to
   if (result) return <Publish video={result} token={token} notify={notify} onBack={() => { void deleteLocal(result); setResult(null); }} onPublished={() => { void deleteLocal(result); onPublished(); }} />;
 
   const tooLong = final > MAX_REEL_MS + 50;
+  const muted = edit.volume === 0;
+  const toggleSound = () => commit({ ...edit, volume: muted ? 1 : 0 });
   const active = edit.labels.find(item => item.id === label);
   return (
     <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -158,13 +161,14 @@ export function ReelEditor({ token, paused, notify, onClose, onPublished }: { to
               {!playing && <View style={styles.play}><Ionicons name="play" size={30} color={colors.text} /></View>}
             </Pressable>
             {edit.labels.map(item => <TextLayer key={item.id} item={item} frame={frame} selected={item.id === label && !playing} onSelect={() => { setLabel(item.id); setTool("text"); setPlaying(false); }} onMove={(x, y, done) => changeLabel(item.id, { x, y }, !done)} />)}
+            <View style={styles.mute}><IconButton name={muted ? "volume-mute" : "volume-high"} label={muted ? "تشغيل صوت الفيديو" : "كتم صوت الفيديو"} size={22} color={muted ? colors.danger : colors.text} onPress={toggleSound} /></View>
           </View>}
         </View>
         <View style={{ paddingHorizontal: 14 }}>
           <Slider value={Math.min(position, total)} min={0} max={total} onChange={value => { setPlaying(false); go(value); }} />
           <T style={[styles.time, tooLong && { color: colors.danger }]}>{`\u2066${duration(position / edit.speed)} / ${duration(final)}\u2069`}{tooLong ? " · الحد دقيقة واحدة" : ""}</T>
         </View>
-        <View><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.clips} style={{ direction: "ltr" }}>
+        <View><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.clips}>
           {edit.clips.map((item, index) => (
             <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`المقطع ${index + 1}`} accessibilityState={{ selected: index === selected }} onPress={() => { setSelected(index); setTool("cut"); setPlaying(false); go(edit.clips.slice(0, index).reduce((sum, entry) => sum + entry.endMs - entry.startMs, 0)); }} style={[styles.clip, { width: Math.max(52, Math.min(130, (item.endMs - item.startMs) / 90)) }, index === selected && { borderColor: colors.accent }]}>
               {!!item.thumb && <Image source={{ uri: item.thumb }} style={StyleSheet.absoluteFill} />}
@@ -218,8 +222,12 @@ export function ReelEditor({ token, paused, notify, onClose, onPublished }: { to
             </> : <><Button title="اختيار ملف صوت من الهاتف" outline icon="musical-notes-outline" onPress={() => { void addMusic(); }} /><T style={styles.hint}>استخدم صوتاً يحق لك نشره.</T></>}
           </Panel>}
           {tool === "sound" && <Panel>
-            <Choices items={SPEEDS.map(speed => ({ key: String(speed), title: `${speed}×` }))} value={String(edit.speed)} onPick={speed => commit({ ...edit, speed: Number(speed) })} />
             <Slider label="صوت الفيديو" value={edit.volume} min={0} max={1} format={percent} onChange={volume => drag({ ...edit, volume })} onDone={volume => commit({ ...edit, volume })} />
+            {edit.music && <Slider label="الموسيقى" value={edit.music.volume} min={0} max={1} format={percent} onChange={volume => drag({ ...edit, music: { ...edit.music!, volume } })} onDone={volume => commit({ ...edit, music: { ...edit.music!, volume } })} />}
+            <Button title={muted ? "تشغيل صوت الفيديو" : "كتم صوت الفيديو"} outline icon={muted ? "volume-high-outline" : "volume-mute-outline"} onPress={toggleSound} />
+          </Panel>}
+          {tool === "speed" && <Panel>
+            <Choices items={SPEEDS.map(speed => ({ key: String(speed), title: `${speed}×` }))} value={String(edit.speed)} onPick={speed => commit({ ...edit, speed: Number(speed) })} />
           </Panel>}
         </View>
         <View style={styles.toolbarBox}><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolbar}>
@@ -270,7 +278,7 @@ function TextLayer({ item, frame, selected, onSelect, onMove }: { item: Label; f
   const pad = item.box ? size * 0.35 : 0;
   return (
     <View {...responder.panHandlers} accessibilityRole="button" accessibilityLabel={`نص: ${item.text || "فارغ"}`} onLayout={event => setBox(event.nativeEvent.layout)}
-      style={[styles.layer, { maxWidth: frame.width * 0.9 + pad * 2, left: item.x * frame.width - box.width / 2, top: item.y * frame.height - box.height / 2, opacity: box.width ? 1 : 0, paddingHorizontal: pad, paddingVertical: pad / 2, borderRadius: pad, backgroundColor: ["transparent", "rgba(0,0,0,0.65)", "#ffffff"][item.box] }, selected && styles.layerOn]}>
+      style={[styles.layer, { maxWidth: frame.width * 0.9 + pad * 2, ...fromLeft(item.x * frame.width - box.width / 2), top: item.y * frame.height - box.height / 2, opacity: box.width ? 1 : 0, paddingHorizontal: pad, paddingVertical: pad / 2, borderRadius: pad, backgroundColor: ["transparent", "rgba(0,0,0,0.65)", "#ffffff"][item.box] }, selected && styles.layerOn]}>
       <T style={{ fontFamily: fonts.bold, textAlign: "center", fontSize: size, lineHeight: size * 1.87, color: item.text ? item.color : colors.muted, ...(item.box ? {} : { textShadowColor: "rgba(0,0,0,0.7)", textShadowRadius: size * 0.12, textShadowOffset: { width: 0, height: size * 0.04 } }) }}>{item.text || "نص"}</T>
     </View>
   );
@@ -294,15 +302,15 @@ function Trimmer({ clip, playhead, onChange, onDone }: { clip: Clip; playhead: n
   const end = useRef(make("end")).current;
   const at = (ms: number) => (ms / clip.sourceMs) * Math.max(0, width - HANDLE * 2);
   return (
-    <View style={{ direction: "ltr", height: 56 }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+    <View style={{ height: 56 }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
       <View style={styles.strip}>{clip.strip?.map(uri => <Image key={uri} source={{ uri }} style={{ flex: 1, height: 56 }} />)}</View>
       {width > 0 && <>
-        <View pointerEvents="none" style={[styles.cut, { left: HANDLE, width: at(clip.startMs) }]} />
-        <View pointerEvents="none" style={[styles.cut, { left: HANDLE + at(clip.endMs), width: Math.max(0, width - HANDLE * 2 - at(clip.endMs)) }]} />
-        <View pointerEvents="none" style={[styles.kept, { left: at(clip.startMs) + HANDLE, width: at(clip.endMs) - at(clip.startMs) }]} />
-        {playhead !== null && <View pointerEvents="none" style={[styles.playhead, { left: HANDLE + at(playhead) }]} />}
-        <View {...start.panHandlers} accessibilityRole="adjustable" accessibilityLabel="بداية المقطع" hitSlop={10} style={[styles.handle, { left: at(clip.startMs) }]}><Ionicons name="chevron-back" size={17} color={colors.onAccent} /></View>
-        <View {...end.panHandlers} accessibilityRole="adjustable" accessibilityLabel="نهاية المقطع" hitSlop={10} style={[styles.handle, { left: HANDLE + at(clip.endMs) }]}><Ionicons name="chevron-forward" size={17} color={colors.onAccent} /></View>
+        <View pointerEvents="none" style={[styles.cut, fromLeft(HANDLE), { width: at(clip.startMs) }]} />
+        <View pointerEvents="none" style={[styles.cut, fromLeft(HANDLE + at(clip.endMs)), { width: Math.max(0, width - HANDLE * 2 - at(clip.endMs)) }]} />
+        <View pointerEvents="none" style={[styles.kept, fromLeft(at(clip.startMs) + HANDLE), { width: at(clip.endMs) - at(clip.startMs) }]} />
+        {playhead !== null && <View pointerEvents="none" style={[styles.playhead, fromLeft(HANDLE + at(playhead))]} />}
+        <View {...start.panHandlers} accessibilityRole="adjustable" accessibilityLabel="بداية المقطع" hitSlop={10} style={[styles.handle, fromLeft(at(clip.startMs))]}><Ionicons name="chevron-back" size={17} color={colors.onAccent} /></View>
+        <View {...end.panHandlers} accessibilityRole="adjustable" accessibilityLabel="نهاية المقطع" hitSlop={10} style={[styles.handle, fromLeft(HANDLE + at(clip.endMs))]}><Ionicons name="chevron-forward" size={17} color={colors.onAccent} /></View>
       </>}
     </View>
   );
@@ -363,12 +371,13 @@ const styles = StyleSheet.create({
   page: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.background, zIndex: 20, elevation: 20 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 18 },
   stage: { flex: 1, alignItems: "center", justifyContent: "center", marginHorizontal: 14 },
-  frame: { borderRadius: 14, overflow: "hidden", backgroundColor: "#000", direction: "ltr" },
+  frame: { borderRadius: 14, overflow: "hidden", backgroundColor: "#000" },
   play: { width: 60, height: 60, borderRadius: 30, paddingLeft: 4, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.5)" },
+  mute: { position: "absolute", top: 8, end: 8, borderRadius: 22, backgroundColor: "rgba(0,0,0,0.5)" },
   layer: { position: "absolute", borderWidth: 1, borderColor: "transparent" },
   layerOn: { borderColor: colors.accent, borderStyle: "dashed" },
   time: { fontSize: 12, textAlign: "center", color: colors.muted, marginTop: -6, marginBottom: 6 },
-  clips: { gap: 6, paddingHorizontal: 14 },
+  clips: { flexDirection: leftToRight, gap: 6, paddingHorizontal: 14 },
   clip: { height: 54, borderRadius: 10, overflow: "hidden", backgroundColor: colors.raised, borderWidth: 2, borderColor: colors.line },
   clipTime: { position: "absolute", bottom: 0, left: 4, fontSize: 10, lineHeight: 16, textShadowColor: "#000", textShadowRadius: 4 },
   panel: { height: 184, paddingVertical: 6 },
@@ -378,7 +387,7 @@ const styles = StyleSheet.create({
   toolButton: { minWidth: 47, alignItems: "center", gap: 2 },
   hint: { fontSize: 12, color: colors.muted, textAlign: "center" },
   swatch: { width: 27, height: 27, borderRadius: 14, borderWidth: 3, borderColor: colors.line },
-  strip: { position: "absolute", left: HANDLE, right: HANDLE, height: 56, flexDirection: "row", overflow: "hidden", backgroundColor: colors.raised },
+  strip: { position: "absolute", left: HANDLE, right: HANDLE, height: 56, flexDirection: leftToRight, overflow: "hidden", backgroundColor: colors.raised },
   cut: { position: "absolute", height: 56, backgroundColor: "rgba(3,7,9,0.75)" },
   kept: { position: "absolute", height: 56, borderTopWidth: 3, borderBottomWidth: 3, borderColor: colors.accent },
   playhead: { position: "absolute", height: 56, width: 2, backgroundColor: colors.text },

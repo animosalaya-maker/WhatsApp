@@ -2,7 +2,7 @@
   "expo": {
     "name": "WASL",
     "slug": "wasl",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "ios": {
@@ -17,7 +17,7 @@
     "android": {
       "package": "com.wasl.app",
       "softwareKeyboardLayoutMode": "pan",
-      "versionCode": 8,
+      "versionCode": 9,
       "allowBackup": false,
       "permissions": [
         "android.permission.INTERNET",

@@ -310,7 +310,7 @@ const styles = StyleSheet.create({
   mosaic: { flexDirection: "row", flexWrap: "wrap", gap: 5, paddingHorizontal: 12 },
   stats: { flexDirection: "row", paddingHorizontal: 24 },
   shade: { position: "absolute", bottom: 0, left: 0, right: 0, height: 64 },
-  views: { position: "absolute", bottom: 6, left: 10, flexDirection: "row", alignItems: "center", gap: 4, direction: "ltr" },
+  views: { position: "absolute", bottom: 6, left: 10, flexDirection: "row", alignItems: "center", gap: 4 },
   viewer: { ...StyleSheet.absoluteFillObject, backgroundColor: "#000", zIndex: 20, elevation: 20 },
   back: { position: "absolute", top: 8, start: 6, borderRadius: 22, backgroundColor: "rgba(0,0,0,0.35)" },
   play: { width: 82, height: 82, borderRadius: 41, paddingStart: 5, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.5)" },

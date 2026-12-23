@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Audio, AVPlaybackStatus } from "expo-av";
 import { duration } from "../format";
+import { leftToRight } from "../physical";
 import { colors } from "../theme";
 import { Attachment } from "../types";
 import { mediaSource, T } from "./ui";
@@ -73,6 +74,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 230 },
   play: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   // Time runs left to right, like the numbers beside it.
-  bars: { flex: 1, height: 28, flexDirection: "row", alignItems: "center", justifyContent: "space-between", direction: "ltr" },
+  bars: { flex: 1, height: 28, flexDirection: leftToRight, alignItems: "center", justifyContent: "space-between" },
   time: { fontSize: 11, color: colors.muted },
 });
