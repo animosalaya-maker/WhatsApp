@@ -47,6 +47,14 @@ model User {
   reportsFiled   UserReport[] @relation("Reporter")
   privacy        UserPrivacySettings?
   statuses       StatusPost[]
+  reels          Reel[]
+  reelLikes      ReelLike[]
+  reelSaves      ReelSave[]
+  reelViews      ReelView[]
+  reelComments   ReelComment[]
+  reelReports    ReelReport[]
+  following      Follow[] @relation("Follower")
+  followers      Follow[] @relation("Followed")
   callsMade     Call[] @relation("CallsMade")
   callsReceived Call[] @relation("CallsReceived")
   @@map("users")
@@ -235,4 +243,105 @@ model StatusPost {
   @@index([userId, expiresAt])
   @@index([expiresAt])
   @@map("status_posts")
+}
+
+model Reel {
+  id         String    @id @default(cuid())
+  userId     String    @map("user_id")
+  caption    String?
+  videoKey   String    @unique @map("video_key")
+  coverKey   String    @unique @map("cover_key")
+  durationMs Int       @map("duration_ms")
+  width      Int
+  height     Int
+  size       Int
+  createdAt  DateTime  @default(now()) @map("created_at")
+  // Set when several people report the reel; only its owner still sees it.
+  hiddenAt   DateTime? @map("hidden_at")
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  likes    ReelLike[]
+  saves    ReelSave[]
+  views    ReelView[]
+  comments ReelComment[]
+  reports  ReelReport[]
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@map("reels")
+}
+
+model ReelLike {
+  reelId    String   @map("reel_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  reel      Reel     @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([reelId, userId])
+  @@index([userId])
+  @@map("reel_likes")
+}
+
+model ReelSave {
+  reelId    String   @map("reel_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  reel      Reel     @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([reelId, userId])
+  @@index([userId])
+  @@map("reel_saves")
+}
+
+model ReelView {
+  reelId    String   @map("reel_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  reel      Reel     @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([reelId, userId])
+  @@index([userId])
+  @@map("reel_views")
+}
+
+model ReelComment {
+  id        String   @id @default(cuid())
+  reelId    String   @map("reel_id")
+  userId    String   @map("user_id")
+  body      String
+  createdAt DateTime @default(now()) @map("created_at")
+  reel      Reel     @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([reelId, createdAt])
+  @@index([userId])
+  @@map("reel_comments")
+}
+
+model ReelReport {
+  reelId    String   @map("reel_id")
+  userId    String   @map("user_id")
+  reason    String
+  createdAt DateTime @default(now()) @map("created_at")
+  reel      Reel     @relation(fields: [reelId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([reelId, userId])
+  @@index([userId])
+  @@map("reel_reports")
+}
+
+model Follow {
+  followerId String   @map("follower_id")
+  followedId String   @map("followed_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+  follower   User     @relation("Follower", fields: [followerId], references: [id], onDelete: Cascade)
+  followed   User     @relation("Followed", fields: [followedId], references: [id], onDelete: Cascade)
+
+  @@id([followerId, followedId])
+  @@index([followedId])
+  @@map("follows")
 }

@@ -35,9 +35,9 @@ services:
   wasl-media-owner:
     build: { context: ., dockerfile: deploy/api.Dockerfile, target: migrate }
     user: root
-    command: ["chown", "-R", "node:node", "/var/lib/wasl/media"]
+    command: ["chown", "-R", "node:node", "/var/lib/wasl/media", "/var/lib/wasl/reels"]
     network_mode: none
-    volumes: ["wasl-media:/var/lib/wasl/media"]
+    volumes: ["wasl-media:/var/lib/wasl/media", "wasl-reels:/var/lib/wasl/reels"]
     restart: "no"
     mem_limit: 64m
     logging: *logging
@@ -55,7 +55,8 @@ services:
       TURN_HOST: ${TURN_HOST:?public IPv4 address of this server}
       TURN_SECRET: ${SERVICE_PASSWORD_WASLTURN}
     expose: ["4000"]
-    volumes: ["wasl-media:/var/lib/wasl/media"]
+    # Reels have their own volume because daily copies of all videos would fill the shared disk.
+    volumes: ["wasl-media:/var/lib/wasl/media", "wasl-reels:/var/lib/wasl/reels"]
     depends_on:
       wasl-db: { condition: service_healthy }
       wasl-migrate: { condition: service_completed_successfully }
@@ -122,4 +123,5 @@ services:
 volumes:
   wasl-postgres:
   wasl-media:
+  wasl-reels:
   wasl-backups:

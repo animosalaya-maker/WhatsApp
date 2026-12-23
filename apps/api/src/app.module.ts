@@ -9,6 +9,7 @@ import { SessionsModule } from "./sessions/sessions.module";
 import { MessagingModule } from "./messaging/messaging.module";
 import { CallsModule } from "./calls/calls.module";
 import { PeopleModule } from "./people/people.module";
+import { ReelsModule } from "./reels/reels.module";
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { PeopleModule } from "./people/people.module";
     MessagingModule,
     CallsModule,
     PeopleModule,
+    ReelsModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

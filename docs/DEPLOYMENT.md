@@ -28,3 +28,4 @@ Coolify generates `SERVICE_PASSWORD_WASLDB` and `SERVICE_PASSWORD_WASLTURN`. Nev
 `wasl-backup` stores the database and media in the `wasl-backups` volume at start and then daily, and keeps 14 days.
 Those copies are on the same server. In the `wasl-backup` terminal, `restore.sh <name> --yes` replaces current data.
 CI performs a real backup and restore.
+Reels (`wasl-reels`) are not part of these copies. New reels are refused when less than 5 GB of disk is free.

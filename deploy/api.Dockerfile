@@ -25,7 +25,7 @@ ENV NODE_ENV=production PORT=4000 MEDIA_STORAGE_DIR=/var/lib/wasl/media
 COPY --from=production-files /app/node_modules ./node_modules
 COPY --from=production-files /app/apps/api/package.json ./apps/api/
 COPY --from=production-files /app/apps/api/dist ./apps/api/dist
-RUN mkdir -p /var/lib/wasl/media && chown -R node:node /var/lib/wasl
+RUN mkdir -p /var/lib/wasl/media /var/lib/wasl/reels && chown -R node:node /var/lib/wasl
 USER node
 WORKDIR /app/apps/api
 EXPOSE 4000

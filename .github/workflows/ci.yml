@@ -63,8 +63,10 @@ jobs:
         run: docker compose build --quiet && docker compose create && docker compose up -d --wait --wait-timeout 300 wasl-api
       - name: Check that the schema matches the migrations
         run: docker compose run --rm wasl-migrate npm --workspace @wasl/api exec -- prisma migrate status
+      - name: Check that the migrations produce the schema
+        run: docker compose run --rm wasl-migrate npm --workspace @wasl/api exec -- prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
       - name: The API can store photos
-        run: docker compose exec -T wasl-api sh -c 'ls -ld /var/lib/wasl/media; touch /var/lib/wasl/media/check && rm /var/lib/wasl/media/check'
+        run: docker compose exec -T wasl-api sh -c 'for d in media reels; do touch /var/lib/wasl/$d/check && rm /var/lib/wasl/$d/check; done'
       - name: Call relay accepts its own credentials and rejects others
         run: |
           docker compose up -d wasl-turn; sleep 3

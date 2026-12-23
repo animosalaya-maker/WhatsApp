@@ -27,6 +27,13 @@ async function call(path, { token, ip = `203.0.113.${address++}`, body, ...init 
   try { data = JSON.parse(text); } catch {}
   return { status: response.status, data, headers: response.headers };
 }
+/** The smallest structure of a complete MP4 file. */
+function mp4(durationMs) {
+  const box = (type, ...parts) => { const body = Buffer.concat(parts); const head = Buffer.alloc(8); head.writeUInt32BE(body.length + 8); head.write(type, 4, "latin1"); return Buffer.concat([head, body]); };
+  const header = Buffer.alloc(100);
+  header.writeUInt32BE(1000, 12); header.writeUInt32BE(durationMs, 16);
+  return Buffer.concat([box("ftyp", Buffer.from("isom\0\0\2\0isommp41", "latin1")), box("mdat", Buffer.alloc(6000, 7)), box("moov", box("mvhd", header))]);
+}
 const register = (name) => call("/auth/register", { method: "POST", body: { email: `${name}-${run}@example.com`, password, displayName: name, username: `${name}_${run}` } });
 const next = (socket, event, ms = 5000) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error(`No ${event} within ${ms} ms`)), ms);
@@ -318,6 +325,85 @@ test("WASL API end to end", async (t) => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal((await send(a2, "call:start", { conversationId: chat })).code, "OFFLINE");
     assert.equal((await call("/calls", { token: bob.token })).data[0].outcome, "MISSED");
+  });
+
+  await t.test("reels: upload in pieces, watch, like, comment, follow, report, delete", async () => {
+    const clip = mp4(15_000);
+    const piece = (token, id, offset, data) => fetch(`${BASE}/reels/uploads/${id}?offset=${offset}`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream", "X-Forwarded-For": `203.0.113.${address++}` }, body: data });
+    const begin = async (token) => (await call("/reels/uploads", { method: "POST", token })).data.uploadId;
+    const cover = Buffer.from("ffd8ffe000104a46494600010100000100010000ffd9", "hex");
+    const publish = (token, uploadId, extra = {}) => {
+      const form = new FormData();
+      for (const [key, value] of Object.entries({ uploadId, caption: "رحلة #حلب", width: "720", height: "1280", ...extra })) form.append(key, value);
+      form.append("cover", new Blob([cover], { type: "image/jpeg" }), "cover.jpg");
+      return call("/reels", { method: "POST", token, body: form });
+    };
+
+    assert.equal((await call("/reels")).status, 401);
+    const upload = await begin(alice.token);
+    assert.equal((await piece(alice.token, upload, 0, clip.subarray(0, 1000))).status, 200);
+    assert.equal((await publish(alice.token, upload)).status, 400, "an incomplete video is refused");
+    assert.equal((await piece(bob.token, upload, 1000, clip.subarray(1000))).status, 404, "another person cannot continue the upload");
+    const wrong = await piece(alice.token, upload, 5000, clip.subarray(1000));
+    assert.deepEqual([wrong.status, (await wrong.json()).received], [409, 1000]);
+    assert.equal((await piece(alice.token, upload, 0, clip.subarray(0, 1000))).status, 200, "repeating a piece is harmless");
+    assert.equal((await (await piece(alice.token, upload, 1000, clip.subarray(1000))).json()).received, clip.length);
+    assert.equal((await piece(alice.token, upload, clip.length, Buffer.alloc(4 * 1024 * 1024 + 1))).status, 413);
+    assert.equal((await publish(bob.token, upload)).status, 404);
+    assert.equal((await publish(alice.token, "../../etc/passwd")).status, 404);
+    const posted = await publish(alice.token, upload);
+    assert.equal(posted.status, 201, JSON.stringify(posted.data));
+    const id = posted.data.id;
+
+    const long = await begin(alice.token);
+    await piece(alice.token, long, 0, mp4(90_000));
+    assert.equal((await publish(alice.token, long)).status, 400, "longer than a minute");
+
+    const seen = async (token, query = "") => (await call(`/reels${query}`, { token })).data.items;
+    const [reel] = await seen(bob.token);
+    assert.deepEqual([reel.id, reel.caption, reel.durationMs, reel.mine, reel.author.username, reel.author.following], [id, "رحلة #حلب", 15_000, false, `alice_${run}`, false]);
+    const part = await fetch(BASE + reel.videoUrl, { headers: { Authorization: `Bearer ${bob.token}`, Range: "bytes=100-199" } });
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get("content-type"), "video/mp4");
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), clip.subarray(100, 200));
+    assert.equal((await fetch(BASE + reel.coverUrl)).status, 401);
+
+    for (let i = 0; i < 2; i += 1) {
+      assert.equal((await call(`/reels/${id}/like`, { method: "PUT", token: bob.token })).data.likes, 1);
+      await call(`/reels/${id}/view`, { method: "POST", token: bob.token });
+    }
+    await call(`/reels/${id}/view`, { method: "POST", token: alice.token });
+    await call(`/reels/${id}/save`, { method: "PUT", token: bob.token });
+    const comment = await call(`/reels/${id}/comments`, { method: "POST", token: bob.token, body: { body: " جميل " } });
+    assert.deepEqual([comment.status, comment.data.body, comment.data.canDelete], [201, "جميل", true]);
+    assert.equal((await call(`/reels/${id}/comments`, { method: "POST", token: bob.token, body: { body: " " } })).status, 400);
+    const [again] = await seen(bob.token, "?feed=saved");
+    assert.deepEqual([again.likes, again.comments, again.views, again.liked, again.saved], [1, 1, 1, true, true]);
+    assert.equal((await call(`/reels/${id}/like`, { method: "DELETE", token: bob.token })).data.likes, 0);
+    assert.equal((await call(`/reels/${id}/comments`, { token: alice.token })).data.items[0].canDelete, true);
+    assert.equal((await call(`/reels/${id}/comments/${comment.data.id}`, { method: "DELETE", token: alice.token })).status, 200);
+
+    assert.equal((await seen(bob.token, "?feed=following")).length, 0);
+    assert.equal((await call(`/people/${alice.waslId}/follow`, { method: "PUT", token: bob.token })).data.following, true);
+    assert.equal((await call(`/people/${bob.waslId}/follow`, { method: "PUT", token: bob.token })).status, 400);
+    assert.equal((await seen(bob.token, "?feed=following"))[0].author.following, true);
+    assert.equal((await seen(bob.token, "?feed=trending"))[0].id, id);
+    const page = (await call(`/reels/by/${alice.waslId}`, { token: bob.token })).data;
+    assert.deepEqual([page.items.length, page.stats], [1, { reels: 1, followers: 1, following: 0, followedByMe: true }]);
+
+    await call("/safety/blocks", { method: "POST", token: alice.token, body: { targetWaslId: bob.waslId } });
+    assert.equal((await seen(bob.token)).length, 0);
+    assert.equal((await call(`/reels/${id}/video`, { token: bob.token })).status, 404);
+    await call(`/safety/blocks/${bob.waslId}`, { method: "DELETE", token: alice.token });
+    assert.equal((await seen(bob.token)).length, 1);
+
+    assert.equal((await call(`/reels/${id}/report`, { method: "POST", token: alice.token, body: {} })).status, 400);
+    assert.equal((await call(`/reels/${id}/report`, { method: "POST", token: bob.token, body: { reason: "SPAM" } })).status, 201);
+    assert.equal((await seen(bob.token)).length, 0, "a reported reel disappears for the reporter");
+    assert.equal((await seen(alice.token)).length, 1);
+    assert.equal((await call(`/reels/${id}`, { method: "DELETE", token: bob.token })).status, 404);
+    assert.equal((await call(`/reels/${id}`, { method: "DELETE", token: alice.token })).status, 200);
+    assert.equal((await call(`/reels/${id}/video`, { token: alice.token })).status, 404);
   });
 
   await t.test("blocking stops messages", async () => {
