@@ -12,6 +12,8 @@ import { SessionAuthGuard } from "../auth/session-auth.guard";
 import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
 import { UpdateProfileDto } from "../auth/dto/update-profile.dto";
 
+const PROFILE_FIELDS = { displayName: true, username: true, bio: true, avatarUrl: true, coverUrl: true, phone: true, links: true } as const;
+
 @Controller("me")
 @UseGuards(SessionAuthGuard)
 export class ProfileController {
@@ -25,7 +27,7 @@ export class ProfileController {
         id: true,
         waslId: true,
         createdAt: true,
-        profile: { select: { displayName: true, username: true, bio: true, avatarUrl: true, coverUrl: true } },
+        profile: { select: PROFILE_FIELDS },
       },
     });
     if (!user) throw new NotFoundException("User not found.");
@@ -48,7 +50,7 @@ export class ProfileController {
       const profile = await this.prisma.profile.update({
         where: { userId: session.userId },
         data: { [column]: `/media/profile/${key}` },
-        select: { displayName: true, username: true, bio: true, avatarUrl: true, coverUrl: true },
+        select: PROFILE_FIELDS,
       });
       const old = previous?.[column];
       if (old?.startsWith("/media/profile/")) await unlink(join(root, basename(old))).catch(() => undefined);
@@ -73,8 +75,10 @@ export class ProfileController {
           ...(dto.displayName !== undefined ? { displayName: dto.displayName.trim() } : {}),
           ...(dto.username !== undefined ? { username: dto.username } : {}),
           ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
+          ...(dto.phone !== undefined ? { phone: dto.phone || null } : {}),
+          ...(dto.links !== undefined ? { links: [...new Set(dto.links)] } : {}),
         },
-        select: { displayName: true, username: true, bio: true, avatarUrl: true, coverUrl: true },
+        select: PROFILE_FIELDS,
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

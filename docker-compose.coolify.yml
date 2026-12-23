@@ -1,6 +1,6 @@
 # WASL as its own Coolify project on the shared server.
-# No host ports and no fixed container names: nothing here can collide with the other projects.
-# Coolify's proxy provides HTTPS. Coolify generates SERVICE_PASSWORD_WASLDB; it is never in Git.
+# No fixed container names. Only the call relay (wasl-turn) publishes ports, because calls are UDP and cannot pass the web proxy.
+# Coolify's proxy provides HTTPS. Coolify generates the passwords; they are never in Git.
 x-logging: &logging
   driver: json-file
   options: { max-size: "10m", max-file: "3" }
@@ -41,6 +41,8 @@ services:
       # OAuth web client ID (public, not a secret). Empty turns Google sign-in off.
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       TRUST_PROXY_HOPS: "1"
+      TURN_HOST: ${TURN_HOST:?public IPv4 address of this server}
+      TURN_SECRET: ${SERVICE_PASSWORD_WASLTURN}
     expose: ["4000"]
     volumes: ["wasl-media:/var/lib/wasl/media"]
     depends_on:
@@ -49,6 +51,46 @@ services:
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     mem_limit: 512m
+    logging: *logging
+
+  # Relays calls between phones whose networks do not allow a direct connection.
+  wasl-turn:
+    image: coturn/coturn:4.6-alpine
+    restart: unless-stopped
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --external-ip=${TURN_HOST}
+      - --min-port=49160
+      - --max-port=49219
+      - --use-auth-secret
+      - --static-auth-secret=${SERVICE_PASSWORD_WASLTURN}
+      - --realm=wasl
+      - --fingerprint
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --no-multicast-peers
+      - --user-quota=12
+      - --total-quota=60
+      # The relay must never reach this server's private networks or other projects.
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=::1
+      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49160-49219:49160-49219/udp"
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
     logging: *logging
 
   wasl-backup:

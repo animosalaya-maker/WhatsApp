@@ -7,6 +7,8 @@ import { PrismaModule } from "./prisma/prisma.module";
 import { ProfileModule } from "./profile/profile.module";
 import { SessionsModule } from "./sessions/sessions.module";
 import { MessagingModule } from "./messaging/messaging.module";
+import { CallsModule } from "./calls/calls.module";
+import { PeopleModule } from "./people/people.module";
 
 @Module({
   imports: [
@@ -16,6 +18,8 @@ import { MessagingModule } from "./messaging/messaging.module";
     ProfileModule,
     SessionsModule,
     MessagingModule,
+    CallsModule,
+    PeopleModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

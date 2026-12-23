@@ -46,6 +46,9 @@ model User {
   blocksReceived UserBlock[] @relation("Blocked")
   reportsFiled   UserReport[] @relation("Reporter")
   privacy        UserPrivacySettings?
+  statuses       StatusPost[]
+  callsMade     Call[] @relation("CallsMade")
+  callsReceived Call[] @relation("CallsReceived")
   @@map("users")
 }
 
@@ -57,6 +60,8 @@ model Profile {
   avatarUrl   String?  @map("avatar_url")
   coverUrl    String?  @map("cover_url")
   bio         String?
+  phone       String?
+  links       String[] @default([])
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -102,6 +107,7 @@ model Conversation {
   updatedAt    DateTime                  @updatedAt @map("updated_at")
   participants ConversationParticipant[]
   messages     Message[]
+  calls Call[]
   @@index([updatedAt])
   @@map("conversations")
 }
@@ -187,9 +193,46 @@ model UserPrivacySettings {
   lastSeenVisibility  PrivacyVisibility @default(CONTACTS) @map("last_seen_visibility")
   profileVisibility   PrivacyVisibility @default(EVERYONE) @map("profile_visibility")
   aboutVisibility     PrivacyVisibility @default(CONTACTS) @map("about_visibility")
+  phoneVisibility     PrivacyVisibility @default(CONTACTS) @map("phone_visibility")
   readReceipts        Boolean           @default(true) @map("read_receipts")
   user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt           DateTime          @default(now()) @map("created_at")
   updatedAt           DateTime          @updatedAt @map("updated_at")
   @@map("user_privacy_settings")
+}
+
+model Call {
+  id             String    @id @default(cuid())
+  conversationId String    @map("conversation_id")
+  callerId       String    @map("caller_id")
+  calleeId       String    @map("callee_id")
+  video          Boolean
+  outcome        String
+  createdAt      DateTime  @default(now()) @map("created_at")
+  answeredAt     DateTime? @map("answered_at")
+  endedAt        DateTime? @map("ended_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  caller       User         @relation("CallsMade", fields: [callerId], references: [id], onDelete: Cascade)
+  callee       User         @relation("CallsReceived", fields: [calleeId], references: [id], onDelete: Cascade)
+
+  @@index([callerId, createdAt])
+  @@index([calleeId, createdAt])
+  @@index([conversationId])
+  @@map("calls")
+}
+
+model StatusPost {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  body      String?
+  imageUrl  String?  @map("image_url")
+  createdAt DateTime @default(now()) @map("created_at")
+  expiresAt DateTime @map("expires_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+  @@map("status_posts")
 }

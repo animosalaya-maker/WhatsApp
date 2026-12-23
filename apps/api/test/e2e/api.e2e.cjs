@@ -219,9 +219,113 @@ test("WASL API end to end", async (t) => {
     assert.equal((await call("/me/profile", { method: "PATCH", token: alice.token, body: { avatarUrl: "https://tracker.invalid/x" } })).status, 400);
   });
 
+  await t.test("status, links and phone on another person's profile", async () => {
+    const view = (viewer, target) => call(`/people/${target.waslId}`, { token: viewer.token });
+    const save = (body) => call("/me/profile", { method: "PATCH", token: alice.token, body });
+    assert.equal((await save({ phone: "+90 (555) 123-45-67", links: ["https://example.com/me"], bio: "hi" })).data.phone, "+905551234567");
+    assert.equal((await save({ phone: "abc" })).status, 400);
+    assert.equal((await save({ links: ["javascript:alert(1)"] })).status, 400);
+    const text = await call("/statuses", { method: "POST", token: alice.token, body: { body: "  first status " } });
+    assert.equal(text.status, 201, JSON.stringify(text.data));
+    const form = new FormData();
+    form.append("body", "with picture");
+    form.append("file", new Blob([Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)])]), "s.png");
+    const picture = await call("/statuses", { method: "POST", token: alice.token, body: form });
+    assert.equal((await call(picture.data.imageUrl, { token: bob.token })).status, 200);
+    assert.equal((await call("/statuses", { method: "POST", token: alice.token, body: { body: "  " } })).status, 400);
+
+    const seen = (await view(bob, alice)).data;
+    assert.equal(seen.username, `al_${run}`);
+    assert.equal(seen.phone, "+905551234567");
+    assert.deepEqual(seen.links, ["https://example.com/me"]);
+    assert.deepEqual(seen.statuses.map((s) => s.body), ["first status", "with picture"]);
+    assert.equal(seen.conversationId, chat);
+    assert.equal((await call("/statuses", { token: bob.token })).data.people[0].statuses.length, 2);
+    assert.equal((await call("/statuses", { token: alice.token })).data.mine.length, 2);
+
+    // A stranger who only opened a chat learns neither the phone number nor the statuses.
+    const mallory = (await register("mallory")).data;
+    await call("/conversations/direct", { method: "POST", token: mallory.session.token, body: { username: `al_${run}` } });
+    const stranger = (await call(`/people/${alice.waslId}`, { token: mallory.session.token })).data;
+    assert.equal(stranger.phone, null);
+    assert.deepEqual(stranger.statuses, []);
+    assert.deepEqual((await call("/statuses", { token: mallory.session.token })).data.people, []);
+
+    await call("/safety/privacy", { method: "PATCH", token: alice.token, body: { phoneVisibility: "NOBODY" } });
+    assert.equal((await view(bob, alice)).data.phone, null);
+    assert.equal((await call(`/statuses/${text.data.id}`, { method: "DELETE", token: bob.token })).status, 404);
+    assert.equal((await call(`/statuses/${text.data.id}`, { method: "DELETE", token: alice.token })).status, 200);
+    assert.equal((await view(bob, alice)).data.statuses.length, 1);
+  });
+
+  await t.test("voice and video calls", async () => {
+    const a = connect(alice.token), b = connect(bob.token);
+    sockets.push(a, b);
+    await Promise.all([next(a, "messaging:ready"), next(b, "messaging:ready")]);
+    const send = (socket, event, payload) => socket.emitWithAck(event, payload);
+
+    let ring = next(b, "call:incoming");
+    const started = await send(a, "call:start", { conversationId: chat, video: true });
+    assert.equal(started.ok, true, JSON.stringify(started));
+    assert.match(JSON.stringify(started.iceServers), /turn:/);
+    const incoming = await ring;
+    assert.equal(incoming.callId, started.callId);
+    assert.equal(incoming.video, true);
+    assert.equal((await send(a, "call:start", { conversationId: chat })).code, "ALREADY_IN_CALL");
+    assert.equal((await send(b, "call:sync", {})).incoming.callId, started.callId);
+    assert.equal((await send(a, "call:signal", { callId: started.callId, data: { x: 1 } })).code, "NOT_FOUND");
+
+    const accepted = next(a, "call:accepted");
+    assert.equal((await send(b, "call:accept", { callId: started.callId })).ok, true);
+    await accepted;
+    const relayed = next(b, "call:signal");
+    await send(a, "call:signal", { callId: started.callId, data: { type: "offer", sdp: "v=0" } });
+    assert.deepEqual((await relayed).data, { type: "offer", sdp: "v=0" });
+
+    const eve = (await register("eavesdropper")).data.session.token;
+    const e = connect(eve);
+    sockets.push(e);
+    await next(e, "messaging:ready");
+    assert.equal((await send(e, "call:signal", { callId: started.callId, data: {} })).code, "NOT_FOUND");
+    assert.equal((await send(e, "call:end", { callId: started.callId })).code, "NOT_FOUND");
+    assert.equal((await send(e, "call:start", { conversationId: chat })).code, "NOT_FOUND");
+
+    // The connection drops for a moment: the call survives and moves to the new connection.
+    a.disconnect();
+    const a2 = connect(alice.token);
+    sockets.push(a2);
+    await next(a2, "messaging:ready");
+    assert.equal((await send(a2, "call:sync", { callId: started.callId })).active, true);
+    const ended = next(b, "call:ended");
+    await send(a2, "call:end", { callId: started.callId });
+    assert.equal((await ended).reason, "ended");
+
+    ring = next(b, "call:incoming");
+    const second = await send(a2, "call:start", { conversationId: chat, video: false });
+    await ring;
+    const declined = next(a2, "call:ended");
+    await send(b, "call:end", { callId: second.callId });
+    assert.equal((await declined).reason, "declined");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const mine = (await call("/calls", { token: alice.token })).data;
+    assert.deepEqual(mine.map((c) => [c.outcome, c.outgoing, c.video]), [["DECLINED", true, false], ["ANSWERED", true, true]]);
+    assert.ok(mine[1].durationMs >= 0);
+    assert.equal((await call("/calls", { token: bob.token })).data[0].outgoing, false);
+
+    b.disconnect();
+    for (const socket of sockets) if (socket.auth.token === bob.token) socket.disconnect();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await send(a2, "call:start", { conversationId: chat })).code, "OFFLINE");
+    assert.equal((await call("/calls", { token: bob.token })).data[0].outcome, "MISSED");
+  });
+
   await t.test("blocking stops messages", async () => {
     await call("/safety/blocks", { method: "POST", token: bob.token, body: { targetWaslId: alice.waslId } });
     assert.equal((await call(`/conversations/${chat}/messages`, { method: "POST", token: alice.token, body: { body: "x" } })).status, 404);
+    const blockedView = (await call(`/people/${bob.waslId}`, { token: alice.token })).data;
+    assert.deepEqual([blockedView.displayName, blockedView.lastSeenAt, blockedView.blockedByMe], [null, null, false]);
+    assert.equal((await call(`/people/${alice.waslId}`, { token: bob.token })).data.blockedByMe, true);
     assert.equal((await call(`/safety/blocks/${alice.waslId}`, { method: "DELETE", token: bob.token })).status, 200);
   });
 

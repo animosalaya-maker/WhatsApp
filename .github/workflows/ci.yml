@@ -46,14 +46,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Generate throwaway database password
-        run: echo "SERVICE_PASSWORD_WASLDB=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
-      - name: Only the test override may publish ports
-        run: "! docker compose -f docker-compose.coolify.yml config | grep -E '^ +(published|container_name):'"
+      - name: Generate throwaway passwords
+        run: |
+          echo "SERVICE_PASSWORD_WASLDB=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "SERVICE_PASSWORD_WASLTURN=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "TURN_HOST=$(hostname -I | cut -d" " -f1)" >> "$GITHUB_ENV"
+      - name: Only the call relay may publish ports
+        run: |
+          docker compose -f docker-compose.coolify.yml config --format json > /tmp/compose.json
+          test "$(jq -r '[.services | to_entries[] | select(.value.ports) | .key] | join(",")' /tmp/compose.json)" = wasl-turn
+          test "$(jq '[.services[] | select(.container_name)] | length' /tmp/compose.json)" = 0
       - name: Build, migrate and start
         run: docker compose up -d --build --wait --wait-timeout 300 wasl-api
       - name: Check that the schema matches the migrations
         run: docker compose run --rm wasl-migrate npm --workspace @wasl/api exec -- prisma migrate status
+      - name: Call relay accepts its own credentials and rejects others
+        run: |
+          docker compose up -d wasl-turn; sleep 3
+          docker compose logs wasl-turn | tail -5
+          allocate() { timeout 20 docker compose exec -T wasl-turn turnutils_uclient -v -n 1 -m 1 -e 1.1.1.1 -W "$1" -u test 127.0.0.1 2>&1 || true; }
+          allocate "$SERVICE_PASSWORD_WASLTURN" | tee /tmp/turn-good | grep -E 'allocate' | head
+          grep -q 'success' /tmp/turn-good
+          allocate wrong-secret > /tmp/turn-bad; ! grep -q 'success' /tmp/turn-bad
       - name: End-to-end test
         run: npm ci --no-audit --no-fund --workspace @wasl/api && npm --workspace @wasl/api run test:e2e
         env:

@@ -25,6 +25,10 @@ class PrivacySettingsDto {
   aboutVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";
 
   @IsOptional()
+  @IsIn(["EVERYONE", "CONTACTS", "NOBODY"])
+  phoneVisibility?: "EVERYONE" | "CONTACTS" | "NOBODY";
+
+  @IsOptional()
   @IsBoolean()
   readReceipts?: boolean;
 }
@@ -51,7 +55,7 @@ export class SafetyController {
       where: { userId: session.userId },
       create: { userId: session.userId },
       update: {},
-      select: { lastSeenVisibility: true, profileVisibility: true, aboutVisibility: true, readReceipts: true },
+      select: { lastSeenVisibility: true, profileVisibility: true, aboutVisibility: true, phoneVisibility: true, readReceipts: true },
     });
   }
 
@@ -61,7 +65,7 @@ export class SafetyController {
       where: { userId: session.userId },
       create: { userId: session.userId, ...dto },
       update: { ...dto },
-      select: { lastSeenVisibility: true, profileVisibility: true, aboutVisibility: true, readReceipts: true },
+      select: { lastSeenVisibility: true, profileVisibility: true, aboutVisibility: true, phoneVisibility: true, readReceipts: true },
     });
   }
 
