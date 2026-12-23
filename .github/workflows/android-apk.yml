@@ -105,7 +105,14 @@ jobs:
       # Release code, signed with the standard development key: installable by hand, not for Google Play.
       - name: Build release APK
         working-directory: apps/mobile/android
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        run: |
+          # The public package servers sometimes refuse for a minute; anything already fetched is kept.
+          for pause in 60 120 0; do
+            ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/build.log && exit 0
+            grep -q 'status code 429' /tmp/build.log && [ "$pause" -gt 0 ] || exit 1
+            sleep "$pause"
+          done
+        shell: bash
 
       - name: Verify APK contents
         shell: bash
