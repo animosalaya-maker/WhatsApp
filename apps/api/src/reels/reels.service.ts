@@ -17,12 +17,12 @@ const MAX_REELS_PER_DAY = 20;
 const REPORTS_TO_HIDE = 5;
 const TRENDING_DAYS = 14;
 
-const AUTHOR = { select: { id: true, waslId: true, profile: { select: { displayName: true, username: true, avatarUrl: true } }, privacy: { select: { profileVisibility: true } } } } as const;
+const AUTHOR = { select: { id: true, waslId: true, profile: { select: { displayName: true, username: true, avatarUrl: true, verifiedAt: true } }, privacy: { select: { profileVisibility: true } } } } as const;
 type AuthorRow = Prisma.UserGetPayload<typeof AUTHOR>;
 
 const author = ({ waslId, profile, privacy }: AuthorRow) => {
   const hidden = privacy?.profileVisibility === "NOBODY";
-  return { waslId, username: profile?.username ?? null, displayName: hidden ? null : (profile?.displayName ?? null), avatarUrl: hidden ? null : (profile?.avatarUrl ?? null) };
+  return { waslId, username: profile?.username ?? null, displayName: hidden ? null : (profile?.displayName ?? null), avatarUrl: hidden ? null : (profile?.avatarUrl ?? null), verified: !!profile?.verifiedAt };
 };
 
 @Injectable()

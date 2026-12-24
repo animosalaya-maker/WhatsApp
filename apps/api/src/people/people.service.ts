@@ -46,11 +46,12 @@ export class PeopleService implements OnApplicationBootstrap, OnApplicationShutd
     const [online, latest, statuses] = await Promise.all([
       showPresence ? this.gateway.isOnline(user.id) : false,
       showPresence ? this.prisma.session.findFirst({ where: { userId: user.id }, orderBy: { lastSeenAt: "desc" }, select: { lastSeenAt: true } }) : null,
-      trusted ? this.active([user.id]) : [],
+      trusted && privacy?.statusVisibility !== "NOBODY" ? this.active([user.id]) : [],
     ]);
     return {
       waslId: user.waslId,
       username: profile?.username ?? null,
+      verified: !!profile?.verifiedAt,
       displayName: showProfile ? (profile?.displayName ?? null) : null,
       avatarUrl: showProfile ? (profile?.avatarUrl ?? null) : null,
       coverUrl: showProfile ? (profile?.coverUrl ?? null) : null,
@@ -69,7 +70,7 @@ export class PeopleService implements OnApplicationBootstrap, OnApplicationShutd
   async feed(userId: string) {
     const others = await this.prisma.conversationParticipant.findMany({
       where: { userId: { not: userId }, conversation: { type: "DIRECT", participants: { some: { userId } } } },
-      select: { userId: true, user: { select: { waslId: true, profile: { select: { displayName: true, username: true, avatarUrl: true } }, privacy: { select: { profileVisibility: true } } } } },
+      select: { userId: true, user: { select: { waslId: true, profile: { select: { displayName: true, username: true, avatarUrl: true } }, privacy: { select: { profileVisibility: true, statusVisibility: true } } } } },
     });
     const ids = others.map((item) => item.userId);
     const [posts, blocks, writers] = await Promise.all([
@@ -86,7 +87,7 @@ export class PeopleService implements OnApplicationBootstrap, OnApplicationShutd
     return {
       mine: of(userId),
       people: others
-        .filter((item) => !blocked.has(item.userId) && wrote.has(item.userId))
+        .filter((item) => !blocked.has(item.userId) && wrote.has(item.userId) && item.user.privacy?.statusVisibility !== "NOBODY")
         .map((item) => ({
           waslId: item.user.waslId,
           username: item.user.profile?.username ?? null,

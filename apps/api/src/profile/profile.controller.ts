@@ -5,6 +5,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isReservedUsername } from "../common/reserved-usernames";
 import { detectImage } from "../common/file-type";
+import { isOwner } from "../config";
 import { profileMediaRoot } from "./profile-media.controller";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -12,7 +13,7 @@ import { SessionAuthGuard } from "../auth/session-auth.guard";
 import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
 import { UpdateProfileDto } from "../auth/dto/update-profile.dto";
 
-const PROFILE_FIELDS = { displayName: true, username: true, bio: true, avatarUrl: true, coverUrl: true, phone: true, links: true } as const;
+const PROFILE_FIELDS = { displayName: true, username: true, bio: true, avatarUrl: true, coverUrl: true, phone: true, links: true, verifiedAt: true } as const;
 
 @Controller("me")
 @UseGuards(SessionAuthGuard)
@@ -31,7 +32,7 @@ export class ProfileController {
       },
     });
     if (!user) throw new NotFoundException("User not found.");
-    return user;
+    return { ...user, owner: isOwner(user.waslId) };
   }
 
   @Post("images/:kind")

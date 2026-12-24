@@ -11,3 +11,8 @@ export function trustedProxyHops(env: NodeJS.ProcessEnv = process.env): number {
   if (!Number.isInteger(hops) || hops < 0) throw new Error("TRUST_PROXY_HOPS must be a non-negative integer.");
   return hops;
 }
+
+/** People who review badge requests, set by the server's settings and never by the app. */
+export function isOwner(waslId: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.OWNER_WASL_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean).includes(waslId);
+}

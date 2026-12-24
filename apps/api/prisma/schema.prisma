@@ -55,6 +55,7 @@ model User {
   reelReports    ReelReport[]
   following      Follow[] @relation("Follower")
   followers      Follow[] @relation("Followed")
+  verification   VerificationRequest?
   callsMade     Call[] @relation("CallsMade")
   callsReceived Call[] @relation("CallsReceived")
   @@map("users")
@@ -70,6 +71,8 @@ model Profile {
   bio         String?
   phone       String?
   links       String[] @default([])
+  // The blue badge, granted by the owner of the app.
+  verifiedAt  DateTime? @map("verified_at")
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -202,6 +205,9 @@ model UserPrivacySettings {
   profileVisibility   PrivacyVisibility @default(EVERYONE) @map("profile_visibility")
   aboutVisibility     PrivacyVisibility @default(CONTACTS) @map("about_visibility")
   phoneVisibility     PrivacyVisibility @default(CONTACTS) @map("phone_visibility")
+  // CONTACTS here means the people this user has written to.
+  callVisibility      PrivacyVisibility @default(EVERYONE) @map("call_visibility")
+  statusVisibility    PrivacyVisibility @default(CONTACTS) @map("status_visibility")
   readReceipts        Boolean           @default(true) @map("read_receipts")
   user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt           DateTime          @default(now()) @map("created_at")
@@ -344,4 +350,19 @@ model Follow {
   @@id([followerId, followedId])
   @@index([followedId])
   @@map("follows")
+}
+
+model VerificationRequest {
+  id         String    @id @default(cuid())
+  userId     String    @unique @map("user_id")
+  fullName   String    @map("full_name")
+  category   String
+  details    String?
+  status     String    @default("PENDING")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  reviewedAt DateTime? @map("reviewed_at")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("verification_requests")
 }

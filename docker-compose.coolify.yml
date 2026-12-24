@@ -51,6 +51,8 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       # OAuth web client ID (public, not a secret). Empty turns Google sign-in off.
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      # WASL IDs, separated by commas, of the people who may grant the blue badge.
+      OWNER_WASL_IDS: ${OWNER_WASL_IDS:-}
       TRUST_PROXY_HOPS: "1"
       TURN_HOST: ${TURN_HOST:?public IPv4 address of this server}
       TURN_SECRET: ${SERVICE_PASSWORD_WASLTURN}

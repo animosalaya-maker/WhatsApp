@@ -55,7 +55,7 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
   async start(userId: string, socketId: string, conversationId: string, video: boolean, isOnline: (userId: string) => Promise<boolean>) {
     const participants = await this.prisma.conversationParticipant.findMany({
       where: { conversationId, conversation: { type: "DIRECT" } },
-      select: { userId: true, user: { select: { waslId: true, profile: { select: { displayName: true, username: true, avatarUrl: true } }, privacy: { select: { profileVisibility: true } } } } },
+      select: { userId: true, user: { select: { waslId: true, profile: { select: { displayName: true, username: true, avatarUrl: true } }, privacy: { select: { profileVisibility: true, callVisibility: true } } } } },
     });
     const caller = participants.find((item) => item.userId === userId);
     const callee = participants.find((item) => item.userId !== userId);
@@ -65,6 +65,10 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
       select: { id: true },
     });
     if (blocked) return failure("NOT_FOUND");
+    const who = callee.user.privacy?.callVisibility ?? "EVERYONE";
+    // "Contacts" are the people this person has written to: anyone can open a chat with a username.
+    const allowed = who === "EVERYONE" || (who === "CONTACTS" && !!(await this.prisma.message.findFirst({ where: { conversationId, senderId: callee.userId }, select: { id: true } })));
+    if (!allowed) return failure("NOT_ALLOWED");
     if (this.byUser.has(userId)) return failure("ALREADY_IN_CALL");
 
     const online = await isOnline(callee.userId);

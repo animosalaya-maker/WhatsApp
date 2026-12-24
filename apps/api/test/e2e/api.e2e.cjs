@@ -424,4 +424,59 @@ test("WASL API end to end", async (t) => {
     await closed;
     assert.equal((await call("/me", { token: alice.token })).status, 401);
   });
+
+  await t.test("account: password, email, privacy, badge and deletion", async () => {
+    const carol = (await register("carol")).data, token = carol.session.token, email = `carol-${run}@example.com`;
+    const login = (address, secret) => call("/auth/login", { method: "POST", body: { email: address, password: secret } });
+    const other = (await login(email, password)).data.session.token;
+    const account = (path, body, as = token, method = "POST") => call(`/account${path}`, { method, token: as, body });
+    assert.deepEqual([(await call("/account", { token })).data.email, (await call("/account", { token })).data.hasPassword], [email, true]);
+
+    const fresh = randomUUID();
+    assert.equal((await account("/password", { current: "wrong-password", next: fresh })).status, 403);
+    assert.equal((await account("/password", { current: password, next: "short" })).status, 400);
+    assert.equal((await account("/password", { current: password, next: fresh })).data.signedOut, 1);
+    assert.equal((await call("/me", { token: other })).status, 401, "other devices are signed out");
+    assert.equal((await call("/me", { token })).status, 200);
+    assert.equal((await login(email, password)).status, 401);
+    assert.equal((await account("/email", { password: fresh, email: `bob-${run}@example.com` })).status, 409);
+    assert.equal((await account("/email", { password: fresh, email: `Carol2-${run}@example.com` })).data.email, `carol2-${run}@example.com`);
+    assert.equal((await login(`carol2-${run}@example.com`, fresh)).status, 201);
+
+    const chat = (await call("/conversations/direct", { method: "POST", token: bob.token, body: { username: `carol_${run}` } })).data.id;
+    const caller = connect(bob.token), callee = connect(token);
+    sockets.push(caller, callee);
+    await Promise.all([next(caller, "messaging:ready"), next(callee, "messaging:ready")]);
+    const ring = async () => { const result = await caller.timeout(5000).emitWithAck("call:start", { conversationId: chat, video: false }); if (result.callId) await caller.timeout(5000).emitWithAck("call:end", { callId: result.callId }); return result.code ?? "OK"; };
+    const privacy = (body) => call("/safety/privacy", { method: "PATCH", token, body });
+    assert.equal(await ring(), "OK");
+    assert.equal((await privacy({ callVisibility: "CONTACTS" })).data.callVisibility, "CONTACTS");
+    assert.equal(await ring(), "NOT_ALLOWED", "a stranger cannot call");
+    await call(`/conversations/${chat}/messages`, { method: "POST", token, body: { body: "hello" } });
+    assert.equal(await ring(), "OK", "someone she has written to can");
+    await privacy({ callVisibility: "NOBODY" });
+    assert.equal(await ring(), "NOT_ALLOWED");
+
+    const status = new FormData(); status.append("body", "hi");
+    await call("/statuses", { method: "POST", token, body: status });
+    const seen = async () => (await call("/statuses", { token: bob.token })).data.people.some((person) => person.waslId === carol.user.waslId);
+    assert.equal(await seen(), true);
+    await privacy({ statusVisibility: "NOBODY" });
+    assert.equal(await seen(), false);
+    assert.equal((await privacy({ statusVisibility: "EVERYONE" })).status, 400);
+
+    assert.equal((await account("/badge", { fullName: "Carol C", category: "PRESIDENT" })).status, 400);
+    assert.equal((await account("/badge", { fullName: "Carol C", category: "CREATOR" })).data.status, "PENDING");
+    assert.equal((await account("/badge", { fullName: "Carol C", category: "CREATOR" })).status, 409);
+    assert.equal((await call("/account/badge/requests", { token })).status, 404, "only the owner reviews");
+    assert.equal((await call("/me", { token })).data.owner, false);
+
+    assert.equal((await account("", { password: "wrong-password" }, token, "DELETE")).status, 403);
+    assert.equal((await account("", { password: fresh }, token, "DELETE")).status, 200);
+    assert.equal((await call("/me", { token })).status, 401);
+    assert.equal((await login(`carol2-${run}@example.com`, fresh)).status, 401);
+    assert.equal((await call(`/people/${carol.user.waslId}`, { token: bob.token })).status, 404);
+    assert.equal((await call("/conversations", { token: bob.token })).status, 200);
+    assert.equal((await call(`/auth/username-available?username=carol_${run}`)).data.available, true);
+  });
 });

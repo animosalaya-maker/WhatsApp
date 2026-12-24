@@ -69,7 +69,7 @@ export class MessagingController {
             user: {
               select: {
                 waslId: true,
-                profile: { select: { displayName: true, username: true, avatarUrl: true } },
+                profile: { select: { displayName: true, username: true, avatarUrl: true, verifiedAt: true } },
                 privacy: { select: { profileVisibility: true, readReceipts: true } },
               },
             },

@@ -4,8 +4,8 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { AccountProvider, Prisma } from "@prisma/client";
-import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { promisify } from "node:util";
+import { createHash, randomBytes } from "node:crypto";
+import { hashPassword, verifyPassword } from "../common/password";
 import { isReservedUsername } from "../common/reserved-usernames";
 import { PrismaService } from "../prisma/prisma.service";
 import { RegisterDto } from "./dto/register.dto";
@@ -13,7 +13,6 @@ import { GoogleLoginDto } from "./dto/google-login.dto";
 import { GoogleVerifier } from "./google-verifier";
 import { LoginDto } from "./dto/login.dto";
 
-const scryptAsync = promisify(scrypt);
 const SESSION_DAYS = 30;
 // Verified when the email is unknown, so response time does not reveal which emails are registered.
 const UNKNOWN_ACCOUNT_HASH = `scrypt:${"0".repeat(32)}:${"0".repeat(128)}`;
@@ -31,7 +30,7 @@ export class AuthService {
 
     if (dto.username && !(await this.isUsernameAvailable(dto.username))) throw new ConflictException("This username is already taken.");
 
-    const passwordHash = await this.hashPassword(dto.password);
+    const passwordHash = await hashPassword(dto.password);
     const sessionToken = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
 
@@ -84,7 +83,7 @@ export class AuthService {
       where: { provider_providerAccountId: { provider: AccountProvider.EMAIL, providerAccountId: email } },
       include: { user: { include: { profile: true } } },
     });
-    const passwordMatches = await this.verifyPassword(dto.password, account?.passwordHash ?? UNKNOWN_ACCOUNT_HASH);
+    const passwordMatches = await verifyPassword(dto.password, account?.passwordHash ?? UNKNOWN_ACCOUNT_HASH);
     if (!account?.passwordHash || !passwordMatches) {
       throw new UnauthorizedException("Email or password is incorrect.");
     }
@@ -141,19 +140,5 @@ export class AuthService {
 
   private hashToken(token: string) {
     return createHash("sha256").update(token).digest("hex");
-  }
-
-  private async hashPassword(password: string) {
-    const salt = randomBytes(16).toString("hex");
-    const derived = (await scryptAsync(password, salt, 64)) as Buffer;
-    return `scrypt:${salt}:${derived.toString("hex")}`;
-  }
-
-  private async verifyPassword(password: string, stored: string) {
-    const [algorithm, salt, hash] = stored.split(":");
-    if (algorithm !== "scrypt" || !salt || !hash) return false;
-    const expected = Buffer.from(hash, "hex");
-    const actual = (await scryptAsync(password, salt, expected.length)) as Buffer;
-    return expected.length === actual.length && timingSafeEqual(expected, actual);
   }
 }
