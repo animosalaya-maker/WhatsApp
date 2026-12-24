@@ -64,6 +64,10 @@ def shot(name):
 def back(): adb("shell", "input", "keyevent", "4"); time.sleep(1)
 
 
+# The app must open by itself, whatever the server is doing.
+adb("logcat", "-c"); adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+wait("البريد الإلكتروني", 60); shot("open"); print("OPENS OK", flush=True)
+
 tag, password = secrets.token_hex(4), secrets.token_urlsafe(18).replace("-", "x").replace("_", "y")
 people = []
 try:
