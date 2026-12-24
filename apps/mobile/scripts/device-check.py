@@ -128,8 +128,8 @@ try:
     adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); adb("shell", "input", "keyevent", "3"); time.sleep(2); adb("shell", "am", "kill", PACKAGE); time.sleep(1)
     caller = subprocess.Popen(["node", "apps/mobile/scripts/device-caller.mjs", API, people[1], chat], stdout=subprocess.PIPE, text=True)
     print("caller:", caller.stdout.readline().strip(), caller.stdout.readline().strip(), flush=True); time.sleep(2); shot("notice")
-    print("NOTICE:", [n.get("text") or n.get("content-desc") for n in nodes() if n.get("text") or n.get("content-desc")][:12], flush=True)
-    tap("Decline"); print("caller:", caller.stdout.readline().strip(), flush=True); caller.wait(20)
+    # The notice belongs to the system, whose window cannot be read like an app: its red button is always here.
+    adb("shell", "input", "tap", "407", "450"); print("caller:", caller.stdout.readline().strip(), flush=True); caller.wait(20)
 
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity").decode())
