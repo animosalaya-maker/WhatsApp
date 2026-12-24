@@ -56,6 +56,19 @@ export function Avatar({ name, path, token, size = 50 }: { name: string; path?: 
   );
 }
 
+/** The blue badge of a verified account. */
+export const Verified = ({ size = 16 }: { size?: number }) => <Ionicons name="checkmark-circle" accessibilityLabel="حساب موثّق" size={size} color="#3aa0ff" />;
+
+/** A name with its badge, on one line. */
+export function Name({ children, verified, style, size }: { children: string; verified?: boolean; style?: TextProps["style"]; size?: number }) {
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}><T numberOfLines={1} style={[{ flexShrink: 1 }, style]}>{children}</T>{verified && <Verified size={size} />}</View>;
+}
+
+/** The round button above the tab bar. */
+export function Fab({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.fab, pressed && { transform: [{ scale: 0.93 }] }]}><Ionicons name={icon} size={25} color={colors.onAccent} /></Pressable>;
+}
+
 export function Header({ title, onBack, children }: { title: string; onBack?: () => void; children?: ReactNode }) {
   return (
     <View style={styles.header}>
@@ -76,5 +89,6 @@ const styles = StyleSheet.create({
   chipText: { fontFamily: fonts.medium, fontSize: 13, color: colors.text },
   avatar: { alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.accentDark },
   header: { minHeight: 60, flexDirection: "row", alignItems: "center", paddingHorizontal: 10 },
+  fab: { position: "absolute", bottom: 18, end: 18, width: 58, height: 58, borderRadius: 20, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center", elevation: 6 },
   headerTitle: { flex: 1, fontFamily: fonts.bold, fontSize: 21, color: colors.text, textAlign: "left", paddingHorizontal: 6 },
 });

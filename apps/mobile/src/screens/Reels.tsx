@@ -6,7 +6,7 @@ import * as FileSystem from "expo-file-system";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Sharing from "expo-sharing";
 import { api, errorMessage } from "../api";
-import { Avatar, Button, Chip, Header, IconButton, IconName, mediaSource, T } from "../components/ui";
+import { Avatar, Button, Chip, Header, IconButton, IconName, mediaSource, T, Verified } from "../components/ui";
 import { calendarDate, timeAgo } from "../format";
 import { authorName, count, Feed, Reel, ReelComment, ReelPage, ReelStats } from "../reels";
 import { colors, fonts, shared } from "../theme";
@@ -240,7 +240,7 @@ function Page({ reel, token, height, near, playing, stopped, onToggle, onLike, o
         <Act icon="ellipsis-horizontal" label="المزيد" onPress={onMenu} />
       </View>
       <View style={styles.info} pointerEvents="box-none">
-        <T style={{ fontFamily: fonts.bold, fontSize: 16 }}>{reel.author.username ? handle(reel.author.username) : authorName(reel.author)} <T style={{ fontSize: 12, color: "#c8d3d6" }}> · {when(reel.createdAt)}</T></T>
+        <T style={{ fontFamily: fonts.bold, fontSize: 16 }}>{reel.author.username ? handle(reel.author.username) : authorName(reel.author)} {reel.author.verified && <Verified size={15} />}<T style={{ fontSize: 12, color: "#c8d3d6" }}> · {when(reel.createdAt)}</T></T>
         {!!reel.caption && <Pressable onPress={() => setOpen(value => !value)}><T numberOfLines={open ? 12 : 2} style={{ lineHeight: 24 }}>{reel.caption.split(/(#[\p{L}\p{N}_]+)/u).map((part, index) => part.startsWith("#") ? <T key={index} style={{ color: colors.accent }}>{part}</T> : part)}</T></Pressable>}
         {reel.hidden && <T style={{ color: colors.danger, fontSize: 12 }}>هذا المقطع مخفي عن الآخرين بسبب بلاغات.</T>}
       </View>

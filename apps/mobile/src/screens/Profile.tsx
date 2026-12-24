@@ -1,15 +1,15 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, TextInput, View } from "react-native";
+import React, { useState } from "react";
+import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
 import { LinearGradient } from "expo-linear-gradient";
 import { api, errorMessage } from "../api";
-import { Avatar, Button, Chip, Header, IconButton, mediaSource, T } from "../components/ui";
+import { Avatar, Button, Header, IconButton, mediaSource, T, Verified } from "../components/ui";
 import { UsernameField } from "../components/UsernameField";
-import { calendarDate, clock } from "../format";
+import { LinkRow, network, NETWORKS, networkOf, shortUrl, toRow, toUrl } from "../links";
 import { colors, fonts, shared } from "../theme";
-import { BlockedUser, DeviceSession, handle, inviteText, isUsername, Me, PrivacySettings, Profile, Visibility } from "../types";
+import { handle, inviteText, isUsername, Me, Profile } from "../types";
 import { PersonReels, Viewing } from "./Reels";
 
 type Common = { me: Me; token: string; notify: (message: string) => void };
@@ -45,8 +45,9 @@ export function ProfileScreen({ me, token, notify, onProfile, onEdit, onSettings
           <Avatar name={profile.displayName} path={profile.avatarUrl} token={token} size={104} />
           <View style={styles.camera}>{uploading === "avatar" ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Ionicons name="camera" size={16} color={colors.onAccent} />}</View>
         </Pressable>
-        <T style={styles.name}>{profile.displayName}</T>
-        {!!profile.bio && <T style={{ textAlign: "center", marginTop: 6 }}>{profile.bio}</T>}
+        <View style={[shared.row, { gap: 6, marginTop: 8 }]}><T style={styles.name}>{profile.displayName}</T>{!!profile.verifiedAt && <Verified size={20} />}</View>
+        {!!profile.bio && <T style={{ textAlign: "center", marginTop: 4 }}>{profile.bio}</T>}
+        <LinkIcons links={profile.links ?? []} notify={notify} />
       </View>
       <View style={{ padding: 16, gap: 12 }}>
         <Button title="تعديل الملف الشخصي" outline onPress={onEdit} />
@@ -64,19 +65,32 @@ export function ProfileScreen({ me, token, notify, onProfile, onEdit, onSettings
   );
 }
 
+/** Known networks as round icons; other sites keep their address. */
+export function LinkIcons({ links, notify }: { links: string[]; notify: (message: string) => void }) {
+  if (!links.length) return null;
+  return <View style={styles.links}>{links.map(url => {
+    const { key, icon, color, label } = networkOf(url);
+    return <Pressable key={url} accessibilityRole="link" accessibilityLabel={key === "site" ? shortUrl(url) : label} onPress={() => { void Linking.openURL(url).catch(() => notify("تعذّر فتح الرابط.")); }} style={({ pressed }) => [styles.linkIcon, pressed && { opacity: 0.6 }]}>
+      <Ionicons name={icon} size={22} color={color} />{key === "site" && <T numberOfLines={1} style={{ fontSize: 13, maxWidth: 170 }}>{`\u2066${shortUrl(url)}\u2069`}</T>}
+    </Pressable>;
+  })}</View>;
+}
+
 export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common, "notify"> & { onProfile: (profile: Profile) => void; onBack: () => void }) {
   const [name, setName] = useState(me.profile.displayName);
   const [username, setUsername] = useState(me.profile.username ?? "");
   const [bio, setBio] = useState(me.profile.bio ?? "");
   const [phone, setPhone] = useState(me.profile.phone ?? "");
-  const [links, setLinks] = useState<string[]>(me.profile.links?.length ? me.profile.links : [""]);
+  const [links, setLinks] = useState<LinkRow[]>(() => (me.profile.links ?? []).map(toRow));
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   async function save() {
-    // People type "example.com"; a link needs its scheme.
-    const clean = links.map(link => link.trim()).filter(Boolean).map(link => /^https?:\/\//i.test(link) ? link : `https://${link}`);
-    if (clean.some(link => !/^https?:\/\/[^\s/.]+\.[^\s]+$/i.test(link))) return setError("أحد الروابط غير صحيح.");
+    const urls = links.map(toUrl);
+    const wrong = urls.indexOf(undefined);
+    if (wrong >= 0) return setError(`${network(links[wrong].network).label}: ${links[wrong].network === "site" ? "الرابط غير صحيح." : "الاسم غير صحيح."}`);
+    const clean = urls.filter((url): url is string => !!url);
     if (phone.trim() && !/^\+?[0-9\s()-]{7,20}$/.test(phone.trim())) return setError("رقم الهاتف غير صحيح.");
     setBusy(true); setError("");
     try {
@@ -99,79 +113,27 @@ export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common,
         <TextInput accessibilityLabel="رقم الهاتف" value={phone} onChangeText={setPhone} maxLength={20} keyboardType="phone-pad" placeholder="+90 5xx xxx xx xx" placeholderTextColor={colors.muted} style={shared.input} />
         <T style={{ color: colors.muted, fontSize: 12 }}>يظهر لمن راسلتهم، ويمكنك إخفاؤه من الإعدادات.</T>
         <T>الروابط</T>
-        {links.map((link, index) => <TextInput key={index} accessibilityLabel={`رابط ${index + 1}`} value={link} onChangeText={value => setLinks(current => current.map((item, i) => i === index ? value : item))} maxLength={190} keyboardType="url" autoCapitalize="none" autoCorrect={false} placeholder="example.com" placeholderTextColor={colors.muted} style={[shared.input, { textAlign: "left" }]} />)}
-        {links.length < 5 && <Button title="إضافة رابط" outline icon="add" onPress={() => setLinks(current => [...current, ""])} />}
+        {links.map((link, index) => {
+          const { icon, color, label } = network(link.network);
+          return (
+            <View key={index} style={[shared.row, { gap: 8 }]}>
+              <Ionicons name={icon} size={24} color={color} accessibilityLabel={label} />
+              <TextInput accessibilityLabel={label} value={link.value} onChangeText={value => setLinks(current => current.map((item, i) => i === index ? { ...item, value } : item))} maxLength={190} keyboardType={link.network === "site" ? "url" : "default"} autoCapitalize="none" autoCorrect={false} placeholder={link.network === "site" ? "example.com" : `اسمك على ${label}`} placeholderTextColor={colors.muted} style={[shared.input, { flex: 1, textAlign: link.value || link.network === "site" ? "left" : "right" }]} />
+              <IconButton name="close" label={`حذف ${label}`} color={colors.muted} onPress={() => setLinks(current => current.filter((_, i) => i !== index))} />
+            </View>
+          );
+        })}
+        {links.length < 5 && <Button title="إضافة رابط" outline icon="add" onPress={() => setChoosing(true)} />}
         {!!error && <T style={{ color: colors.danger }}>{error}</T>}
         <View style={{ height: 6 }} />
         <Button title="حفظ" busy={busy} disabled={name.trim().length < 2 || !isUsername(username)} onPress={() => { void save(); }} />
       </ScrollView>
+      <Modal visible={choosing} transparent animationType="fade" onRequestClose={() => setChoosing(false)}>
+        <Pressable accessibilityLabel="إغلاق" style={styles.scrim} onPress={() => setChoosing(false)}><View style={[shared.card, styles.networks]}>
+          {NETWORKS.map(({ key, label, icon, color }) => <Pressable key={key} accessibilityRole="button" onPress={() => { setChoosing(false); setLinks(current => [...current, { network: key, value: "" }]); }} style={{ width: 66, alignItems: "center", gap: 4 }}><View style={styles.linkIcon}><Ionicons name={icon} size={23} color={color} /></View><T style={{ fontSize: 12 }}>{label}</T></Pressable>)}
+        </View></Pressable>
+      </Modal>
     </KeyboardAvoidingView>
-  );
-}
-
-const VISIBILITY: [Visibility, string][] = [["EVERYONE", "الجميع"], ["CONTACTS", "جهات الاتصال"], ["NOBODY", "لا أحد"]];
-const FIELDS: ["lastSeenVisibility" | "profileVisibility" | "aboutVisibility" | "phoneVisibility", string][] = [["lastSeenVisibility", "آخر ظهور ومتصل الآن"], ["profileVisibility", "الصورة والاسم"], ["aboutVisibility", "النبذة والروابط"], ["phoneVisibility", "رقم الهاتف"]];
-
-export function SettingsScreen({ token, notify, onBack, onLogout, onChanged }: Omit<Common, "me"> & { onBack: () => void; onLogout: () => void; onChanged: () => void }) {
-  const [privacy, setPrivacy] = useState<PrivacySettings | null>(null);
-  const [blocked, setBlocked] = useState<BlockedUser[]>([]);
-  const [devices, setDevices] = useState<DeviceSession[]>([]);
-  const [failed, setFailed] = useState(false);
-
-  const load = useCallback(async () => {
-    setFailed(false);
-    try {
-      const [settings, blocks, sessions] = await Promise.all([api<PrivacySettings>("/safety/privacy", token), api<BlockedUser[]>("/safety/blocks", token), api<DeviceSession[]>("/sessions", token)]);
-      setPrivacy(settings); setBlocked(blocks); setDevices(sessions);
-    } catch (e) { setFailed(true); notify(errorMessage(e, "تعذّر تحميل الإعدادات")); }
-  }, [token, notify]);
-  useEffect(() => { void load(); }, [load]);
-
-  async function save(patch: Partial<PrivacySettings>) {
-    const previous = privacy;
-    setPrivacy(current => current && { ...current, ...patch });
-    try { setPrivacy(await api<PrivacySettings>("/safety/privacy", token, { method: "PATCH", body: JSON.stringify(patch) })); }
-    catch (e) { setPrivacy(previous); notify(errorMessage(e, "تعذّر حفظ الإعداد")); }
-  }
-  const run = async (path: string) => { try { await api(path, token, { method: "DELETE" }); await load(); onChanged(); } catch (e) { notify(errorMessage(e, "تعذّر تنفيذ الطلب")); } };
-
-  return (
-    <View style={{ flex: 1 }}>
-      <Header title="الإعدادات" onBack={onBack} />
-      {!privacy ? <View style={{ flex: 1, justifyContent: "center", padding: 24 }}>{failed ? <Button title="إعادة المحاولة" outline onPress={() => { void load(); }} /> : <ActivityIndicator color={colors.accent} />}</View> : (
-        <ScrollView contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 40 }}>
-          <T style={styles.section}>الخصوصية</T>
-          <View style={[shared.card, { padding: 16, gap: 14 }]}>
-            {FIELDS.map(([field, label]) => (
-              <View key={field} style={{ gap: 8 }}>
-                <T>{label}</T>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{VISIBILITY.map(([value, title]) => <Chip key={value} title={title} active={privacy[field] === value} onPress={() => { void save({ [field]: value }); }} />)}</View>
-              </View>
-            ))}
-            <View style={shared.row}>
-              <T style={{ flex: 1 }}>مؤشرات القراءة</T>
-              <Switch accessibilityLabel="مؤشرات القراءة" value={privacy.readReceipts} trackColor={{ true: colors.accentDark, false: colors.line }} thumbColor={privacy.readReceipts ? colors.accent : colors.muted} onValueChange={value => { void save({ readReceipts: value }); }} />
-            </View>
-          </View>
-          <T style={styles.section}>الأجهزة المتصلة</T>
-          <View style={shared.card}>{devices.map(item => (
-            <View key={item.id} style={styles.line}>
-              <Ionicons name={item.deviceType === "WEB" ? "desktop-outline" : "phone-portrait-outline"} size={22} color={colors.accent} />
-              <View style={{ flex: 1 }}><T>{item.deviceName || "جهاز"}{item.isCurrent ? " · هذا الجهاز" : ""}</T><T style={{ color: colors.muted, fontSize: 11 }}>آخر نشاط {calendarDate(item.lastSeenAt)} {clock(item.lastSeenAt)}</T></View>
-              {!item.isCurrent && <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { void run(`/sessions/${item.id}`); }}><T style={{ color: colors.danger }}>إنهاء</T></Pressable>}
-            </View>
-          ))}</View>
-          <T style={styles.section}>المحظورون</T>
-          <View style={shared.card}>{blocked.length ? blocked.map(({ blocked: user }) => (
-            <View key={user.waslId} style={styles.line}>
-              <T style={{ flex: 1 }}>{user.profile?.displayName || "مستخدم"}</T>
-              <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { void run(`/safety/blocks/${user.waslId}`); }}><T style={{ color: colors.accent }}>إلغاء الحظر</T></Pressable>
-            </View>
-          )) : <T style={{ padding: 16, color: colors.muted }}>لا يوجد محظورون.</T>}</View>
-          <Button title="تسجيل الخروج" outline danger icon="log-out-outline" onPress={() => Alert.alert("تسجيل الخروج؟", undefined, [{ text: "إلغاء", style: "cancel" }, { text: "خروج", style: "destructive", onPress: onLogout }])} />
-        </ScrollView>
-      )}
-    </View>
   );
 }
 
@@ -181,7 +143,9 @@ const styles = StyleSheet.create({
   identity: { alignItems: "center", marginTop: -56, paddingHorizontal: 24 },
   avatarRing: { borderRadius: 58, borderWidth: 3, borderColor: colors.accent, backgroundColor: colors.background, padding: 1 },
   camera: { position: "absolute", bottom: 0, start: 0, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
-  name: { fontFamily: fonts.bold, fontSize: 21, marginTop: 8 },
-  section: { fontFamily: fonts.bold, fontSize: 16, marginTop: 6 },
-  line: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14 },
+  name: { fontFamily: fonts.bold, fontSize: 21 },
+  links: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 10, marginTop: 12 },
+  linkIcon: { minWidth: 46, height: 46, paddingHorizontal: 12, borderRadius: 23, flexDirection: "row", gap: 7, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.line },
+  scrim: { flex: 1, justifyContent: "center", padding: 26, backgroundColor: "rgba(0,0,0,0.6)" },
+  networks: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 14, padding: 18 },
 });

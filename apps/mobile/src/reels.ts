@@ -2,7 +2,7 @@ import * as FileSystem from "expo-file-system";
 import { api, ApiError } from "./api";
 import { API_URL } from "./config";
 
-export type ReelAuthor = { waslId: string; username: string | null; displayName: string | null; avatarUrl: string | null; following: boolean };
+export type ReelAuthor = { waslId: string; username: string | null; displayName: string | null; avatarUrl: string | null; verified?: boolean; following: boolean };
 export type Reel = {
   id: string; caption: string | null; durationMs: number; width: number; height: number; createdAt: string; videoUrl: string; coverUrl: string;
   likes: number; comments: number; views: number; liked: boolean; saved: boolean; mine: boolean; hidden: boolean; author: ReelAuthor;

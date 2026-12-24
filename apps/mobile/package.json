@@ -24,6 +24,7 @@
     "expo-font": "~13.0.4",
     "expo-image-picker": "~16.0.6",
     "expo-linear-gradient": "~14.0.2",
+    "expo-local-authentication": "~15.0.2",
     "expo-localization": "~16.0.1",
     "expo-secure-store": "~14.0.1",
     "expo-sharing": "~13.0.1",

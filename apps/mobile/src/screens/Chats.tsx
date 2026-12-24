@@ -1,16 +1,16 @@
 import React, { useMemo, useState } from "react";
 import { Alert, FlatList, Modal, Pressable, RefreshControl, ScrollView, Share, StyleSheet, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Avatar, Button, Chip, IconButton, T } from "../components/ui";
+import { Avatar, Button, Chip, Fab, IconButton, Name, T } from "../components/ui";
 import { listTime, preview } from "../format";
 import { colors, fonts, shared } from "../theme";
 import { cleanUsername, Conversation, inviteText, isUsername, Me, peerName } from "../types";
 
 type Filter = "all" | "unread" | "favorite";
 
-export function ChatsScreen({ me, token, conversations, online, onOpen, onRefresh, onFavorite, onNewChat, onCalls }: {
+export function ChatsScreen({ me, token, conversations, online, onOpen, onRefresh, onFavorite, onNewChat }: {
   me: Me; token: string; conversations: Conversation[]; online: boolean;
-  onOpen: (item: Conversation) => void; onRefresh: () => Promise<void>; onFavorite: (item: Conversation) => void; onNewChat: () => void; onCalls: () => void;
+  onOpen: (item: Conversation) => void; onRefresh: () => Promise<void>; onFavorite: (item: Conversation) => void; onNewChat: () => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [searching, setSearching] = useState(false);
@@ -26,7 +26,7 @@ export function ChatsScreen({ me, token, conversations, online, onOpen, onRefres
   return (
     <View style={{ flex: 1 }}>
       <View style={styles.header}>
-        <IconButton name="call-outline" label="المكالمات" color={colors.accent} onPress={onCalls} />
+        <View style={{ width: 44 }} />
         <View style={{ flex: 1, alignItems: "center" }}>
           <T style={styles.brand}>WASL</T>
           {!online && <T style={styles.offline}>جارٍ الاتصال…</T>}
@@ -66,7 +66,7 @@ export function ChatsScreen({ me, token, conversations, online, onOpen, onRefres
               ])}>
               <Avatar name={peerName(item)} path={item.peer?.profile?.avatarUrl} token={token} size={54} />
               <View style={{ flex: 1 }}>
-                <T numberOfLines={1} style={styles.name}>{peerName(item)}</T>
+                <Name verified={!!item.peer?.profile?.verifiedAt} style={styles.name}>{peerName(item)}</Name>
                 <T numberOfLines={1} style={{ color: item.unreadCount ? colors.text : colors.muted, fontSize: 13 }}>{preview(item.lastMessage)}</T>
               </View>
               <View style={styles.side}>
@@ -81,6 +81,7 @@ export function ChatsScreen({ me, token, conversations, online, onOpen, onRefres
           );
         }}
       />
+      <Fab icon="chatbubble-ellipses" label="محادثة جديدة" onPress={onNewChat} />
     </View>
   );
 }

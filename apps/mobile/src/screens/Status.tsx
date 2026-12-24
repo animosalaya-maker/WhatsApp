@@ -6,6 +6,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { api, errorMessage } from "../api";
 import { Avatar, Button, Header, IconButton, mediaSource, T } from "../components/ui";
+import { Skeleton } from "../components/Motion";
 import { timeAgo } from "../format";
 import { colors, fonts, shared } from "../theme";
 import { Me, StatusFeed, StatusPost } from "../types";
@@ -13,7 +14,7 @@ import { Me, StatusFeed, StatusPost } from "../types";
 const SECONDS = 7;
 type Viewing = { name: string; avatarUrl?: string | null; statuses: StatusPost[]; mine?: boolean };
 
-export function StatusScreen({ me, token, notify }: { me: Me; token: string; notify: (message: string) => void }) {
+export function StatusScreen({ me, token, active, notify }: { me: Me; token: string; active: boolean; notify: (message: string) => void }) {
   const [feed, setFeed] = useState<StatusFeed | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -23,7 +24,7 @@ export function StatusScreen({ me, token, notify }: { me: Me; token: string; not
     setFailed(false);
     try { setFeed(await api<StatusFeed>("/statuses", token)); } catch (e) { setFailed(true); notify(errorMessage(e, "تعذّر تحميل الحالات")); }
   }, [token, notify]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (active) void load(); }, [load, active]);
 
   async function remove(post: StatusPost) {
     try { await api(`/statuses/${post.id}`, token, { method: "DELETE" }); setViewing(null); await load(); } catch (e) { notify(errorMessage(e, "تعذّر حذف الحالة")); }
@@ -33,7 +34,7 @@ export function StatusScreen({ me, token, notify }: { me: Me; token: string; not
   return (
     <View style={{ flex: 1 }}>
       <Header title="الحالة"><IconButton name="add-circle-outline" label="إضافة حالة" color={colors.accent} onPress={() => setComposing(true)} /></Header>
-      {!feed ? <View style={styles.center}>{failed ? <Button title="إعادة المحاولة" outline onPress={() => { void load(); }} /> : <ActivityIndicator color={colors.accent} />}</View> : (
+      {!feed ? <View style={styles.center}>{failed ? <Button title="إعادة المحاولة" outline onPress={() => { void load(); }} /> : <Skeleton style={{ alignSelf: "stretch", flex: 1 }} />}</View> : (
         <ScrollView contentContainerStyle={{ paddingBottom: 30 }} refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.accent]} tintColor={colors.accent} progressBackgroundColor={colors.raised} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}>
           <Pressable accessibilityRole="button" style={styles.row} onPress={() => feed.mine.length ? setViewing({ name: "حالتي", avatarUrl: me.profile.avatarUrl, statuses: feed.mine, mine: true }) : setComposing(true)}>
             <View style={[styles.ring, !feed.mine.length && { borderColor: colors.line }]}><Avatar name={me.profile.displayName} path={me.profile.avatarUrl} token={token} size={52} /></View>

@@ -11,9 +11,10 @@ import * as Sharing from "expo-sharing";
 import { Socket } from "socket.io-client";
 import { api, errorMessage } from "../api";
 import { API_URL } from "../config";
-import { Avatar, IconButton, IconName, mediaSource, T } from "../components/ui";
+import { Avatar, IconButton, IconName, mediaSource, Name, T } from "../components/ui";
 import { VoicePlayer } from "../components/Voice";
 import { clock, dayKey, dayLabel, duration, fileSize, lastSeen } from "../format";
+import { MESSAGE_SIZE, recentMessages, rememberMessages, usePrefs } from "../store";
 import { colors, fonts, shared } from "../theme";
 import { Attachment, ATTACHMENT_BODY, attachmentsOf, Conversation, Me, Message, peerName } from "../types";
 
@@ -27,9 +28,10 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
 }) {
   const id = conversation.id;
   // Newest first: the list is inverted, so it opens at the latest message.
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [messages, setMessages] = useState<Message[]>(() => recentMessages.get(id)?.items ?? []);
+  const [hasMore, setHasMore] = useState(() => recentMessages.get(id)?.hasMore ?? false);
+  const [loading, setLoading] = useState(() => !recentMessages.has(id));
+  const textSize = MESSAGE_SIZE[usePrefs().textSize];
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<Message | null>(null);
@@ -76,6 +78,8 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
     } catch (e) { if (alive.current) notify(errorMessage(e, "تعذّر تحميل الرسائل الأقدم")); }
     finally { loadingRef.current = false; }
   }
+
+  useEffect(() => { if (!loading) rememberMessages(id, messages, hasMore); }, [id, messages, hasMore, loading]);
 
   // Also runs after every reconnect, to fetch what arrived meanwhile.
   useEffect(() => { void loadLatest(); }, [loadLatest, ready]);
@@ -264,12 +268,14 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
         <Pressable accessibilityRole="button" accessibilityLabel="فتح الملف الشخصي" onPress={onProfile} style={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
           <Avatar name={peerName(conversation)} path={conversation.peer?.profile?.avatarUrl} token={token} size={42} />
           <View style={{ flex: 1, marginStart: 10 }}>
-            <T numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 16 }}>{peerName(conversation)}</T>
+            <Name verified={!!conversation.peer?.profile?.verifiedAt} style={{ fontFamily: fonts.bold, fontSize: 16 }}>{peerName(conversation)}</Name>
             {!!subtitle && <T numberOfLines={1} style={{ fontSize: 11, lineHeight: 17, color: typing || presence?.online ? colors.accent : colors.muted }}>{subtitle}</T>}
           </View>
         </Pressable>
-        <IconButton name="videocam-outline" label="مكالمة فيديو" color={colors.accent} onPress={() => onCall(true)} />
-        <IconButton name="call-outline" label="مكالمة صوتية" color={colors.accent} onPress={() => onCall(false)} />
+        {conversation.peer && <>
+          <IconButton name="videocam-outline" label="مكالمة فيديو" color={colors.accent} onPress={() => onCall(true)} />
+          <IconButton name="call-outline" label="مكالمة صوتية" color={colors.accent} onPress={() => onCall(false)} />
+        </>}
       </View>
       {loading ? <ActivityIndicator color={colors.accent} style={{ flex: 1 }} /> : !messages.length ? (
         <View style={styles.empty}>
@@ -293,7 +299,7 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
               <View>
                 {lastIndexOfDay.has(item.id) && <T style={styles.day}>{dayLabel(item.createdAt)}</T>}
                 <Pressable onLongPress={() => messageMenu(item)} style={[styles.bubble, mine ? styles.mine : styles.theirs]}>
-                  {item.body !== ATTACHMENT_BODY && <T style={{ fontSize: 15, lineHeight: 24 }}>{item.body}</T>}
+                  {item.body !== ATTACHMENT_BODY && <T style={{ fontSize: textSize, lineHeight: textSize * 1.6 }}>{item.body}</T>}
                   {attachmentsOf(item).map(file => file.mimeType.startsWith("audio/")
                     ? <VoicePlayer key={file.id} attachment={file} conversationId={id} token={token} onError={notify} />
                     : file.mimeType.startsWith("image/") ? (
@@ -319,7 +325,7 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
       )}
       {uploading && <View style={styles.notice}><ActivityIndicator size="small" color={colors.accent} /><T style={{ color: colors.muted, fontSize: 12 }}>جارٍ الإرسال…</T></View>}
       {editing && <View style={styles.notice}><Ionicons name="pencil" size={16} color={colors.accent} /><T numberOfLines={1} style={{ flex: 1, fontSize: 12 }}>تعديل: {editing.body}</T><IconButton name="close" size={18} label="إلغاء التعديل" onPress={() => { setEditing(null); setDraft(""); }} /></View>}
-      <View style={styles.composer}>
+      {!conversation.peer ? <T style={{ textAlign: "center", color: colors.muted, padding: 18 }}>هذا الحساب محذوف. لا يمكن المراسلة.</T> : <View style={styles.composer}>
         {recording ? <>
           <IconButton name="trash-outline" label="إلغاء التسجيل" color={colors.danger} onPress={() => { void finishRecording(false); }} />
           <View style={[styles.field, { justifyContent: "center", gap: 10 }]}><View style={styles.recordDot} /><T accessibilityLiveRegion="none">جارٍ التسجيل {duration(recordedMs)}</T></View>
@@ -332,7 +338,7 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
           {draft.trim() || editing ? <RoundButton name="send" label="إرسال" flip busy={sending} onPress={() => { void send(); }} />
             : <RoundButton name="mic" label="تسجيل رسالة صوتية" onPress={() => { void startRecording(); }} />}
         </>}
-      </View>
+      </View>}
       <Modal visible={attachOpen} transparent animationType="fade" onRequestClose={() => setAttachOpen(false)}>
         <Pressable accessibilityLabel="إغلاق" style={styles.scrim} onPress={() => setAttachOpen(false)}>
           <View style={styles.attachments}>

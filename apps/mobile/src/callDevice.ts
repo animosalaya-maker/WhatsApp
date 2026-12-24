@@ -1,4 +1,5 @@
-import { AppState, PermissionsAndroid, Platform } from "react-native";
+import { AppState, PermissionsAndroid, Platform, Vibration } from "react-native";
+import { getPrefs } from "./store";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import InCallManager from "react-native-incall-manager";
 
@@ -28,10 +29,12 @@ export const callAudio = {
 
 export const callNotice = {
   ring(name: string, video: boolean) {
-    safely(() => InCallManager.startRingtone("_DEFAULT_", [0, 1000, 1500], "", 45));
+    const { ringtone, vibration } = getPrefs();
+    if (ringtone) safely(() => InCallManager.startRingtone("_DEFAULT_", (vibration ? [0, 1000, 1500] : null) as number[], "", 45));
+    else if (vibration) Vibration.vibrate([0, 1000, 1500], true);
     if (AppState.currentState !== "active") safely(() => service?.showIncoming(name, video ? "مكالمة فيديو واردة" : "مكالمة صوتية واردة"));
   },
-  stopRinging() { safely(() => InCallManager.stopRingtone()); safely(() => service?.hideIncoming()); },
+  stopRinging() { Vibration.cancel(); safely(() => InCallManager.stopRingtone()); safely(() => service?.hideIncoming()); },
   ongoing(name: string) { safely(() => service?.start(name, "مكالمة جارية على وصل")); },
   finished() { safely(() => service?.stop()); },
 };

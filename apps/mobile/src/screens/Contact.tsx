@@ -5,10 +5,11 @@ import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import { api, errorMessage } from "../api";
 import { reportUser } from "../report";
-import { Avatar, Button, Header, IconName, mediaSource, T } from "../components/ui";
+import { Avatar, Button, Header, IconName, mediaSource, T, Verified } from "../components/ui";
 import { lastSeen, timeAgo } from "../format";
 import { colors, fonts, shared } from "../theme";
 import { handle, Person } from "../types";
+import { LinkIcons } from "./Profile";
 import { PersonReels, Viewing } from "./Reels";
 import { StatusViewer } from "./Status";
 
@@ -56,9 +57,10 @@ export function ContactScreen({ waslId, token, notify, onBack, onMessage, onCall
         </Pressable>
         <View style={styles.identity}>
           <Pressable accessibilityRole="button" accessibilityLabel={status ? "مشاهدة الحالة" : name} disabled={!status} onPress={() => setViewing(true)} style={[styles.ring, !status && { borderColor: colors.line }]}><Avatar name={name} path={person.avatarUrl} token={token} size={104} /></Pressable>
-          <T style={styles.name}>{name}</T>
+          <View style={[shared.row, { gap: 6, marginTop: 6 }]}><T style={styles.name}>{name}</T>{person.verified && <Verified size={20} />}</View>
           {!!person.username && <T selectable style={{ color: colors.accent, fontSize: 15 }}>{handle(person.username)}</T>}
           {!!presence && <T style={{ color: person.online ? colors.accent : colors.muted, fontSize: 13 }}>{presence}</T>}
+          <LinkIcons links={person.links} notify={notify} />
         </View>
         {!person.blockedByMe && <View style={styles.actions}>
           <Action icon="chatbubble-ellipses" label="رسالة" onPress={onMessage} />
@@ -68,9 +70,6 @@ export function ContactScreen({ waslId, token, notify, onBack, onMessage, onCall
         {!person.blockedByMe && <View style={{ paddingBottom: 16 }}><PersonReels waslId={waslId} token={token} version={reelVersion} notify={notify} onOpen={onReel} /></View>}
         <View style={{ paddingHorizontal: 16, gap: 12 }}>
           {!!person.bio && <View style={[shared.card, styles.box]}><T style={styles.label}>النبذة</T><T>{person.bio}</T></View>}
-          {!!person.links.length && <View style={[shared.card, styles.box]}><T style={styles.label}>الروابط</T>
-            {person.links.map(url => <Pressable key={url} accessibilityRole="link" onPress={() => open(url)} style={styles.link}><Ionicons name="link" size={18} color={colors.accent} /><T numberOfLines={1} style={{ flex: 1, color: colors.accent }}>{`\u2066${url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}\u2069`}</T></Pressable>)}
-          </View>}
           {!!person.phone && <View style={[shared.card, styles.box]}><T style={styles.label}>رقم الهاتف</T>
             <Pressable accessibilityRole="button" onPress={() => open(`tel:${person.phone}`)} onLongPress={() => { void Clipboard.setStringAsync(person.phone!).then(() => notify("تم نسخ الرقم.")); }} style={styles.link}><Ionicons name="phone-portrait-outline" size={18} color={colors.accent} /><T style={{ flex: 1, fontFamily: fonts.medium }}>{`\u2066${person.phone}\u2069`}</T></Pressable>
           </View>}
@@ -94,7 +93,7 @@ const styles = StyleSheet.create({
   statusText: { fontFamily: fonts.medium, fontSize: 16 },
   identity: { alignItems: "center", marginTop: -58, paddingHorizontal: 24 },
   ring: { borderRadius: 60, borderWidth: 3, borderColor: colors.accent, padding: 2, backgroundColor: colors.background },
-  name: { fontFamily: fonts.bold, fontSize: 22, marginTop: 6 },
+  name: { fontFamily: fonts.bold, fontSize: 22 },
   actions: { flexDirection: "row", gap: 10, padding: 16 },
   action: { flex: 1, alignItems: "center", paddingVertical: 10, gap: 3 },
   box: { padding: 14, gap: 4 },

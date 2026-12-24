@@ -17,6 +17,7 @@ type Incoming = { callId: string; conversationId: string; video: boolean; from: 
 
 const START_ERRORS: Record<string, string> = {
   BUSY: "المستخدم في مكالمة أخرى.",
+  NOT_ALLOWED: "هذا الشخص لا يستقبل مكالمات منك.",
   OFFLINE: "غير متصل الآن. ستظهر له مكالمة فائتة.",
   ALREADY_IN_CALL: "أنت في مكالمة على جهاز آخر.",
   NOT_FOUND: "لا يمكن الاتصال بهذا المستخدم.",
