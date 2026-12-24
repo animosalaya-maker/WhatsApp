@@ -2,7 +2,7 @@
 
 Prints small screenshots into the log, and fails when a screen is missing or the app crashes.
 """
-import base64, io, json, re, secrets, subprocess, sys, time, urllib.request
+import base64, io, json, re, secrets, subprocess, sys, time, urllib.error, urllib.request
 import xml.etree.ElementTree as ET
 from PIL import Image
 
@@ -14,7 +14,14 @@ def api(path, token=None, body=None, method=None):
     headers = {"Content-Type": "application/json", "User-Agent": "wasl-device-check"}
     if token: headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(API + path, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method or ("POST" if body is not None else "GET"))
-    with urllib.request.urlopen(request, timeout=30) as response: return json.loads(response.read() or "{}")
+    for left in (3, 2, 1, 0):
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response: return json.loads(response.read() or "{}")
+        except urllib.error.HTTPError as error: raise SystemExit(f"FAILED: {path} answered {error.code} {error.read()[:200]}")
+        except OSError as error:  # the connection never opened, so asking again is safe
+            print("retry:", path, error, flush=True)
+            if not left: raise
+            time.sleep(5)
 
 
 def adb(*args): return subprocess.run(["adb", *args], capture_output=True, timeout=60).stdout
