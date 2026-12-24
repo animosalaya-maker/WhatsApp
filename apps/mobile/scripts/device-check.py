@@ -105,12 +105,31 @@ try:
     print("caller:", caller.stdout.readline().strip(), flush=True); caller.wait(20)
     time.sleep(3)
 
+    # The app is closed like a person closes it. A message and a call must still arrive.
+    time.sleep(6)  # the phone registers for notifications after it connects
+    adb("shell", "input", "keyevent", "3"); time.sleep(2); adb("shell", "am", "kill", PACKAGE); time.sleep(2)
+    print("process after closing:", repr(adb("shell", "pidof", PACKAGE).decode().strip()), flush=True)
+    api(f"/conversations/{chat}/messages", people[1], {"body": "Are you asleep?"})
+    for _ in range(20):
+        if b"Are you asleep?" in adb("shell", "dumpsys", "notification", "--noredact"): break
+        time.sleep(1)
+    else: raise SystemExit("FAILED: no notification of the message while the app was closed")
+    print("CLOSED APP: message arrived", flush=True)
+    adb("shell", "am", "kill", PACKAGE); adb("shell", "input", "keyevent", "26"); time.sleep(2)  # screen off
+    caller = subprocess.Popen(["node", "apps/mobile/scripts/device-caller.mjs", API, people[1], chat], stdout=subprocess.PIPE, text=True)
+    print("caller:", caller.stdout.readline().strip(), flush=True)
+    print("caller:", caller.stdout.readline().strip(), flush=True)
+    time.sleep(7); shot("closed-ringing")
+    if find("رد") is None and find("رد", exact=True) is None: print("ON SCREEN:", [n.get("text") or n.get("content-desc") for n in nodes() if n.get("text") or n.get("content-desc")])
+    tap("رد"); print("caller:", caller.stdout.readline().strip(), flush=True); time.sleep(3); shot("closed-answered")
+    tap("إنهاء", exact=True); print("caller:", caller.stdout.readline().strip(), flush=True); caller.wait(20); time.sleep(4); shot("after-call")
+
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity").decode())
     started = time.time(); wait("WASL Check B", 30); print(f"second start: chats visible after {time.time() - started:.1f}s"); shot("again")
     print("DEVICE CHECK OK")
 finally:
-    crash = [line for line in adb("logcat", "-d").decode("utf8", "ignore").splitlines() if re.search(r"FATAL EXCEPTION|AndroidRuntime: |ReactNativeJS.*(Error|Warning)", line)]
+    crash = [line for line in adb("logcat", "-d").decode("utf8", "ignore").splitlines() if re.search(r"FATAL EXCEPTION|AndroidRuntime: |WaslPush|WASL notifications|ReactNativeJS.*(Error|Warning)", line)]
     print("\n".join(crash[:60]))
     for token in people:
         try: api("/account", token, {"password": password}, "DELETE")

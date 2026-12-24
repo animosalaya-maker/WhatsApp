@@ -316,7 +316,7 @@ function AlertsPage({ back }: PageProps) {
   return <Shell title="الرنين والإشعارات" back={back}>
     <Group title="المكالمات الواردة"><Toggle icon="musical-note-outline" title="نغمة الرنين" value={ringtone} onChange={value => setPrefs({ ringtone: value })} /><Toggle icon="phone-portrait-outline" title="الاهتزاز" value={vibration} onChange={value => setPrefs({ vibration: value })} /></Group>
     <Group><Row icon="settings-outline" title="إشعارات وصل في الهاتف" onPress={() => { void Linking.openSettings(); }} /></Group>
-    <T style={styles.hint}>المكالمات والرسائل تصلك والتطبيق مفتوح. الإشعارات والتطبيق مغلق ستأتي في نسخة قادمة.</T>
+    <T style={styles.hint}>تصلك المكالمات والرسائل والتطبيق مغلق. إذا لم يرنّ هاتفك، افتح إعدادات وصل في الهاتف وفعّل «التشغيل التلقائي» و«العرض على شاشة القفل»، واجعل البطارية «بلا قيود».</T>
   </Shell>;
 }
 
@@ -345,7 +345,7 @@ function HelpPage({ back }: PageProps) {
     <Group><Row title="النسخة" value={version} /></Group>
     <Group title="أسئلة شائعة">
       <Row title="كيف أضيف شخصاً؟" text="من الدردشات، اضغط زر المحادثة الجديدة واكتب معرّفه." />
-      <Row title="لماذا لا أسمع الرنين؟" text="الرنين يعمل والتطبيق مفتوح. راجع أيضاً الرنين والإشعارات." />
+      <Row title="لماذا لا أسمع الرنين؟" text="افتح الإشعارات من الإعدادات واتبع الخطوات المكتوبة هناك." />
       <Row title="كيف أحذف مقطع ريلز؟" text="افتح المقطع من حسابك، ثم اضغط النقاط الثلاث." />
       <Row title="كيف أبلّغ عن شخص؟" text="افتح ملفه الشخصي واضغط إبلاغ في الأسفل." />
     </Group>

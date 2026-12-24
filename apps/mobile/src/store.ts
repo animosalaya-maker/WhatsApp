@@ -1,5 +1,6 @@
 import * as FileSystem from "expo-file-system";
 import { useSyncExternalStore } from "react";
+import { forgetPush, setPushSound } from "./push";
 import { Conversation, Me, Message } from "./types";
 
 /** Settings of this phone. They are not part of the account. */
@@ -17,7 +18,7 @@ const write = (path: string, value: unknown) => FileSystem.writeAsStringAsync(pa
 let prefs = DEFAULTS;
 const listeners = new Set<() => void>();
 export const getPrefs = () => prefs;
-export function setPrefs(patch: Partial<Prefs>) { prefs = { ...prefs, ...patch }; listeners.forEach(listener => listener()); void write(PREFS, prefs); }
+export function setPrefs(patch: Partial<Prefs>) { prefs = { ...prefs, ...patch }; if (patch.ringtone !== undefined) setPushSound(patch.ringtone); listeners.forEach(listener => listener()); void write(PREFS, prefs); }
 export async function loadPrefs() { prefs = { ...DEFAULTS, ...(await read<Partial<Prefs>>(PREFS)) }; listeners.forEach(listener => listener()); }
 export const usePrefs = () => useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, getPrefs);
 
@@ -42,6 +43,7 @@ export function rememberMessages(id: string, items: Message[], hasMore: boolean)
 export async function forgetAccount() {
   if (pending) { clearTimeout(pending); pending = null; }
   recentMessages.clear();
+  forgetPush();
   setPrefs({ lock: false, callsSeenAt: "", translate: [] });
   await FileSystem.deleteAsync(LAST, { idempotent: true }).catch(() => undefined);
 }

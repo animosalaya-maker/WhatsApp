@@ -24,6 +24,7 @@ import { ChatsScreen, NewChatSheet } from "./src/screens/Chats";
 import { ProfileScreen } from "./src/screens/Profile";
 import { MeScreen, SettingsPage, SettingsPages } from "./src/screens/Settings";
 import { forgetAccount, getPrefs, loadLast, loadPrefs, saveLast, usePrefs } from "./src/store";
+import { Launch, leaveLockScreen, phoneLocked, registerPush, takeLaunch } from "./src/push";
 import { Slide } from "./src/components/Motion";
 import { colors, fonts } from "./src/theme";
 import { ChatPreferences, Conversation, Me, personName, Profile } from "./src/types";
@@ -80,7 +81,32 @@ function Wasl() {
   // Every new call opens on the whole screen, except one that comes in while the app is used.
   const incoming = call?.phase === "incoming";
   useEffect(() => { if (!call) setMinimized(false); }, [call]);
-  useEffect(() => { if (incoming) setMinimized(true); }, [incoming]);
+  useEffect(() => { if (incoming && !phoneLocked()) setMinimized(true); }, [incoming]);
+  // Opened by pressing a notification: the call or chat it was about.
+  const [launch, setLaunch] = useState<Launch>(null);
+  useEffect(() => {
+    const read = () => { const found = takeLaunch(); if (found) setLaunch(found); engine.opened(); };
+    read();
+    const subscription = AppState.addEventListener("change", state => { if (state === "active") read(); });
+    return () => subscription.remove();
+  }, [engine]);
+  const opening = !!launch?.call && !call;
+  useEffect(() => {
+    if (!launch?.call) return;
+    if (engine.callId === launch.call) {
+      setMinimized(false);
+      if (launch.answer) void engine.accept();
+      setLaunch(null);
+      return;
+    }
+    // The call ended before the app was ready.
+    const timer = setTimeout(() => { setLaunch(null); if (!engine.state) leaveLockScreen(); }, 15_000);
+    return () => clearTimeout(timer);
+  }, [launch, call, engine]);
+  // Nothing but the call may be seen over a locked screen.
+  const hadCall = useRef(false);
+  useEffect(() => { if (call) hadCall.current = true; else if (hadCall.current) { hadCall.current = false; leaveLockScreen(); } }, [call]);
+  const minimize = useCallback(() => { if (!phoneLocked()) setMinimized(true); }, []);
   const activeId = useRef<string | null>(null);
   activeId.current = active?.id ?? null;
 
@@ -99,6 +125,14 @@ function Wasl() {
     // After the state above, so nothing is saved again.
     await forgetAccount();
   }, [engine]);
+
+  useEffect(() => { if (token && ready) registerPush(token).catch(error => console.warn("WASL notifications", error)); }, [token, ready]);
+  useEffect(() => {
+    const found = launch?.chat && conversations.find(item => item.id === launch.chat);
+    if (!found) return;
+    setLaunch(null); setReel(null); setPage(null); setContact(false);
+    activeId.current = found.id; setActive(found);
+  }, [launch, conversations]);
 
   const loadConversations = useCallback(async () => {
     const rows = await api<Conversation[]>("/conversations", token);
@@ -170,7 +204,7 @@ function Wasl() {
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       // The call goes on behind the other screens.
-      if (engine.state && !minimized) { if (engine.state.phase !== "ended") setMinimized(true); return true; }
+      if (engine.state && !minimized) { if (engine.state.phase !== "ended") minimize(); return true; }
       // The reel screens handle it themselves.
       if (reel) return false;
       if (contact) { setContact(false); return true; }
@@ -182,7 +216,7 @@ function Wasl() {
       return false;
     });
     return () => subscription.remove();
-  }, [active, contact, page, tab, me, reel, minimized, closeChat, engine]);
+  }, [active, contact, page, tab, me, reel, minimized, minimize, closeChat, engine]);
 
   async function signedIn(next: string) {
     await SecureStore.setItemAsync(SESSION_KEY, next, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
@@ -262,10 +296,11 @@ function Wasl() {
         : reel && <ReelViewer viewing={reel} me={me} token={token} paused={!!call} notify={notify} onClose={closeReel} onChanged={reelsChanged} />}
       <NewChatSheet me={me} open={newChat} busy={starting} error={startError} onClose={() => setNewChat(false)} onStart={username => { void startChat(username); }} />
       </View>
-      {call && !minimized && <CallScreen call={call} other={secondCall} engine={engine} token={token} notify={notify} onMinimize={() => setMinimized(true)} />}
+      {call && !minimized && <CallScreen call={call} other={secondCall} engine={engine} token={token} notify={notify} onMinimize={minimize} />}
       {call && incoming && minimized && <IncomingBanner call={call} token={token} onOpen={() => setMinimized(false)} onDecline={() => engine.hangUp()} onAnswer={() => { setMinimized(false); void engine.accept(); }} />}
       {minimized && secondCall?.phase === "incoming" && <IncomingBanner second call={secondCall} token={token} onDecline={() => engine.declineSecond()} onAnswer={() => setMinimized(false)} />}
-      <Lock busy={!!call} />
+      {opening && <View style={styles.opening}><LogoStack size={110} /><T style={{ color: colors.muted }}>جارٍ فتح المكالمة…</T><ActivityIndicator color={colors.accent} /></View>}
+      <Lock busy={!!call || opening} />
       {!!toast && <Pressable accessibilityLiveRegion="polite" onPress={() => setToast("")} style={[styles.toast, { bottom: active ? 80 : 96 }]}><T style={{ textAlign: "center" }}>{toast}</T></Pressable>}
     </View>
   );
@@ -356,6 +391,7 @@ const styles = StyleSheet.create({
   pillOn: { ...StyleSheet.absoluteFillObject, borderRadius: 16, backgroundColor: colors.accentDark },
   badge: { position: "absolute", top: -3, start: 5, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent },
   badgeText: { fontSize: 10, lineHeight: 15, fontFamily: fonts.bold, color: colors.onAccent, textAlign: "center" },
+  opening: { ...StyleSheet.absoluteFillObject, zIndex: 58, elevation: 58, alignItems: "center", justifyContent: "center", gap: 16, backgroundColor: colors.background },
   lock: { flex: 1, alignItems: "center", justifyContent: "center", gap: 22, backgroundColor: colors.background },
   toast: { zIndex: 60, elevation: 60, position: "absolute", start: 16, end: 16, padding: 12, borderRadius: 14, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.accentDark },
 });

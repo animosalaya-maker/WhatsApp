@@ -6,8 +6,9 @@ const socket = io(`${api.replace(/\/api$/, "")}/messaging`, { auth: { token }, t
 const say = (text) => console.log(text);
 socket.on("messaging:ready", async () => {
   const result = await socket.emitWithAck("call:start", { conversationId, video: false });
-  say(result.ok ? "RINGING" : `REFUSED ${result.code}`);
+  say(result.ok ? (result.ringing ? "RINGING" : "WAKING") : `REFUSED ${result.code}`);
   if (!result.ok) process.exit(1);
+  socket.on("call:ringing", () => say("RINGING"));
   socket.on("call:accepted", () => say("ACCEPTED"));
   socket.on("call:ended", ({ reason }) => { say(`ENDED ${reason}`); process.exit(0); });
 });

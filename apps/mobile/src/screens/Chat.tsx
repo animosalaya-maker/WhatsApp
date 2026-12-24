@@ -15,6 +15,7 @@ import { Avatar, IconButton, IconName, mediaSource, Name, T } from "../component
 import { VoicePlayer } from "../components/Voice";
 import { clock, dayKey, dayLabel, duration, fileSize, lastSeen } from "../format";
 import { blockScreenshots, download, saveImage, toArabic } from "../phone";
+import { clearMessages } from "../push";
 import { MESSAGE_SIZE, recentMessages, rememberMessages, usePrefs } from "../store";
 import { colors, fonts, shared } from "../theme";
 import { Attachment, ATTACHMENT_BODY, attachmentsOf, Conversation, Me, Message, peerName } from "../types";
@@ -93,6 +94,11 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
   // Also runs after every reconnect, to fetch what arrived meanwhile.
   useEffect(() => { void loadLatest(); }, [loadLatest, ready]);
 
+  useEffect(() => {
+    clearMessages(id);
+    const state = AppState.addEventListener("change", value => { if (value === "active") clearMessages(id); });
+    return () => state.remove();
+  }, [id]);
   useEffect(() => { if (!restricted) return; blockScreenshots(true); return () => blockScreenshots(false); }, [restricted]);
 
   useEffect(() => {

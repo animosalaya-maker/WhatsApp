@@ -11,6 +11,9 @@ import android.provider.MediaStore
 import android.util.Log
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.messaging.FirebaseMessaging
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.TranslateLanguage
@@ -26,6 +29,37 @@ class CallServiceModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("CallService")
+
+    // Gives this phone an address for notifications. The settings come from the server and are not part of the app.
+    AsyncFunction("registerPush") { config: Map<String, String>, api: String, promise: Promise ->
+      val context = appContext.reactContext?.applicationContext ?: throw IllegalStateException("The app is closing.")
+      Notices.prefs(context).edit().putString("api", api).apply()
+      if (FirebaseApp.getApps(context).isEmpty()) {
+        FirebaseApp.initializeApp(context, FirebaseOptions.Builder().setProjectId(config.getValue("projectId")).setApplicationId(config.getValue("applicationId")).setGcmSenderId(config.getValue("senderId")).setApiKey(config.getValue("apiKey")).build())
+      }
+      FirebaseMessaging.getInstance().token
+        .addOnSuccessListener { promise.resolve(it) }
+        .addOnFailureListener { promise.reject("ERR_PUSH", it.message ?: "No address for notifications", it) }
+    }
+    Function("pushKey") { key: String? -> appContext.reactContext?.let { Notices.prefs(it).edit().putString("key", key).commit() }; Unit }
+    Function("pushSound") { on: Boolean -> appContext.reactContext?.let { Notices.prefs(it).edit().putBoolean("ringtone", on).apply() }; Unit }
+    Function("callHandled") { id: String? -> appContext.reactContext?.let { Notices.handled(it, id) }; Unit }
+    Function("clearMessages") { chat: String -> appContext.reactContext?.let { Notices.clearMessages(it, chat) }; Unit }
+    Function("isLocked") { appContext.reactContext?.let { Notices.locked(it) } ?: false }
+    Function("leaveLockScreen") { appContext.currentActivity?.let { activity -> activity.runOnUiThread { CallPackage.overLock(activity, false) } }; Unit }
+
+    // What the person pressed to open the app; read once.
+    Function("takeLaunch") {
+      val intent = appContext.currentActivity?.intent
+      val result = when {
+        intent == null -> null
+        intent.hasExtra(Notices.CALL) -> mapOf("call" to intent.getStringExtra(Notices.CALL), "answer" to intent.getBooleanExtra(Notices.ANSWER, false))
+        intent.hasExtra(Notices.CHAT) -> mapOf("chat" to intent.getStringExtra(Notices.CHAT))
+        else -> null
+      }
+      for (name in listOf(Notices.CALL, Notices.ANSWER, Notices.CHAT)) intent?.removeExtra(name)
+      result
+    }
 
     // The short beep of a second call, heard only by the person who is talking.
     Function("waitingTone") { on: Boolean ->

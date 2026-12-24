@@ -1,5 +1,7 @@
+import { AppState } from "react-native";
 import { Socket } from "socket.io-client";
 import { callAudio, callNotice, prepareCallPermissions } from "./callDevice";
+import { callHandled, pushActive } from "./push";
 import { mediaDevices, MediaStream, RTCIceCandidate, RTCPeerConnection, RTCSessionDescription } from "./webrtc";
 
 export type CallPeer = { name: string; username?: string | null; avatarUrl?: string | null };
@@ -67,7 +69,8 @@ class Line {
   handle(event: string, payload: any) {
     if (event === "messaging:ready") return void this.sync();
     if (!this.callId || payload.callId !== this.callId) return;
-    if (event === "call:accepted") this.accepted();
+    if (event === "call:ringing") this.set({ ringing: true });
+    else if (event === "call:accepted") this.accepted();
     else if (event === "call:signal") this.enqueue(() => this.onSignal(payload.data));
     else if (event === "call:ended") this.finish(END_REASONS[payload.reason] ?? END_REASONS.ended);
   }
@@ -105,7 +108,7 @@ class Line {
     if (!result.ok) return still() || attempt === this.state ? this.finish(START_ERRORS[result.code] ?? "تعذّر الاتصال. تحقق من الإنترنت.") : undefined;
     if (!still()) { this.socket?.emit("call:end", { callId: result.callId }); return; }
     this.callId = result.callId; this.iceServers = result.iceServers;
-    if (this.state?.phase === "outgoing") this.set({ ringing: true, calleeBusy: !!result.waiting });
+    if (this.state?.phase === "outgoing") this.set({ ringing: result.ringing !== false, calleeBusy: !!result.waiting });
   }
 
   receive(payload: Incoming, second: boolean) {
@@ -113,7 +116,12 @@ class Line {
     this.open({ phase: "incoming", outgoing: false, conversationId: payload.conversationId, video: payload.video, peer: { name: payload.from.displayName, username: payload.from.username, avatarUrl: payload.from.avatarUrl } });
     if (second) callNotice.waiting(); else this.ring();
   }
-  ring() { if (this.state) callNotice.ring(this.state.peer.name, this.state.video); }
+  /** In the background the notification rings; the app takes over when it is opened. */
+  ring() {
+    if (!this.state || (AppState.currentState !== "active" && pushActive())) return;
+    callHandled(this.callId);
+    callNotice.ring(this.state.peer.name, this.state.video);
+  }
 
   /** On hold nobody hears or sees the other, but the connection stays. */
   async hold(on: boolean) {
@@ -138,6 +146,7 @@ class Line {
   async accept() {
     const id = this.callId;
     if (this.state?.phase !== "incoming" || !id) return;
+    callHandled(id);
     callNotice.stopRinging();
     this.set({ phase: "connecting" });
     await prepareCallPermissions();
@@ -346,6 +355,7 @@ class Line {
   private finish(message: string) {
     if (!this.state || this.state.phase === "ended") return;
     const last = !this.host.hasOther(this);
+    if (this.state.phase === "incoming") callHandled(this.callId);
     if (this.state.phase === "incoming" || last) callNotice.stopRinging();
     if (last) { callAudio.end(); callNotice.finished(); }
     if (this.giveUp) { clearTimeout(this.giveUp); this.giveUp = null; }
@@ -392,6 +402,10 @@ export class CallEngine {
     this.current = this.lines[0];
   }
 
+  /** Coming to the front while a call waits for an answer. */
+  opened() { if (this.current.state?.phase === "incoming") this.current.ring(); }
+  get callId() { return this.current.live ? this.current.callId : null; }
+
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   getState = () => this.view.call;
   getOther = () => this.view.other;
@@ -404,7 +418,7 @@ export class CallEngine {
 
   attach(socket: Socket) {
     for (const line of this.lines) line.socket = socket;
-    const events = ["messaging:ready", "call:accepted", "call:signal", "call:ended"];
+    const events = ["messaging:ready", "call:accepted", "call:ringing", "call:signal", "call:ended"];
     const handlers = events.map(event => [event, (payload: any) => this.lines.forEach(line => line.handle(event, payload))] as const);
     const incoming = (payload: Incoming) => this.receive(payload);
     for (const [event, handler] of handlers) socket.on(event, handler);
