@@ -92,7 +92,7 @@ try:
         tap(tab); wait(text); shot(tab)
     for page, text in (("الحساب", "تاريخ الانضمام"), ("الخصوصية", "من يقدر يتصل بي"), ("الأمان", "قفل التطبيق")):
         tap(page, exact=True); wait(text); shot(page); back(); wait("الأجهزة المرتبطة")
-    tap("تعديل الملف الشخصي"); wait("اسم المستخدم"); shot("profile"); tap("حول", exact=True); wait("النبذة"); shot("about"); back(); back(); wait("الأجهزة المرتبطة")
+    tap("تعديل الملف الشخصي"); wait("اسم المستخدم"); shot("profile"); tap("حول", exact=True); wait("النبذة"); shot("about"); back(); back(); back(); wait("الأجهزة المرتبطة")
 
     # The other person calls: the notice appears, is answered and the call can be put aside.
     tap("الدردشات"); wait("WASL Check B")
