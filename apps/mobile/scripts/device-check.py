@@ -1,0 +1,95 @@
+"""Opens the built app on an Android device and walks through its screens with throwaway accounts.
+
+Prints small screenshots into the log, and fails when a screen is missing or the app crashes.
+"""
+import base64, io, json, re, secrets, subprocess, sys, time, urllib.request
+import xml.etree.ElementTree as ET
+from PIL import Image
+
+API = sys.argv[1].rstrip("/")
+PACKAGE = "com.wasl.app"
+
+
+def api(path, token=None, body=None, method=None):
+    headers = {"Content-Type": "application/json", "User-Agent": "wasl-device-check"}
+    if token: headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(API + path, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method or ("POST" if body is not None else "GET"))
+    with urllib.request.urlopen(request, timeout=30) as response: return json.loads(response.read() or "{}")
+
+
+def adb(*args): return subprocess.run(["adb", *args], capture_output=True, timeout=60).stdout
+
+
+def nodes():
+    for _ in range(4):
+        raw = adb("exec-out", "uiautomator", "dump", "/dev/tty").decode("utf8", "ignore")
+        if "<hierarchy" in raw: return list(ET.fromstring(raw[raw.index("<?xml"):raw.rindex(">") + 1]).iter("node"))
+        time.sleep(1)
+    return []
+
+
+def find(text, exact=False):
+    hits = [n for n in nodes() if any((v == text if exact else text in v) for v in (n.get("text", ""), n.get("content-desc", "")))]
+    return hits[-1] if hits else None
+
+
+def wait(text, seconds=25, exact=False):
+    end = time.time() + seconds
+    while time.time() < end:
+        hit = find(text, exact)
+        if hit is not None: return hit
+        time.sleep(0.5)
+    shot("missing"); print("ON SCREEN:", [n.get("text") or n.get("content-desc") for n in nodes() if n.get("text") or n.get("content-desc")])
+    raise SystemExit(f"FAILED: '{text}' did not appear")
+
+
+def tap(text, exact=False):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", wait(text, exact=exact).get("bounds")))
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2)); time.sleep(1.2)
+
+
+def shot(name):
+    image = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))).convert("RGB"); image.thumbnail((300, 700))
+    out = io.BytesIO(); image.save(out, "JPEG", quality=60)
+    print(f"SHOT {name} {base64.b64encode(out.getvalue()).decode()}", flush=True)
+
+
+def back(): adb("shell", "input", "keyevent", "4"); time.sleep(1)
+
+
+tag, password = secrets.token_hex(4), secrets.token_urlsafe(18).replace("-", "x").replace("_", "y")
+people = []
+try:
+    for key in ("a", "b"):
+        made = api("/auth/register", body={"email": f"device-{key}-{tag}@example.com", "password": password, "displayName": f"WASL Check {key.upper()}", "username": f"check{key}_{tag}"})
+        people.append(made["session"]["token"])
+    chat = api("/conversations/direct", people[1], {"username": f"checka_{tag}"})["id"]
+    api(f"/conversations/{chat}/messages", people[1], {"body": "Hello from B"})
+
+    adb("logcat", "-c"); adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+    wait("البريد الإلكتروني", 60); shot("login")
+    tap("البريد الإلكتروني"); adb("shell", "input", "text", f"device-a-{tag}@example.com")
+    back()  # closes the keyboard
+    tap("كلمة المرور (10"); adb("shell", "input", "text", password); back()
+    tap("دخول", exact=True)
+    wait("WASL Check B", 40); shot("chats")
+    tap("WASL Check B"); wait("Hello from B"); shot("chat")
+    tap("فتح الملف الشخصي"); wait(f"checkb_{tag}"); shot("contact"); back(); wait("Hello from B"); back()
+    for tab, text in (("المكالمات", "لا توجد مكالمات بعد"), ("الريلز", "ريلز WASL"), ("الحالة", "حالتي"), ("حسابي", "تعديل الملف الشخصي")):
+        tap(tab); wait(text); shot(tab)
+    tap("الإعدادات"); wait("توثيق الحساب"); shot("settings")
+    for page, text in (("الحساب", "تاريخ الانضمام"), ("توثيق الحساب", "إرسال الطلب"), ("الخصوصية", "من يقدر يتصل بي"), ("الأمان", "قفل التطبيق"), ("الرنين والإشعارات", "نغمة الرنين")):
+        tap(page, exact=True); wait(text); shot(page); back(); wait("توثيق الحساب")
+    back(); tap("تعديل الملف الشخصي"); wait("المعرّف الشخصي"); shot("edit"); back(); wait("تعديل الملف الشخصي")
+
+    adb("shell", "am", "force-stop", PACKAGE)
+    print(adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity").decode())
+    started = time.time(); wait("WASL Check B", 30); print(f"second start: chats visible after {time.time() - started:.1f}s"); shot("again")
+    print("DEVICE CHECK OK")
+finally:
+    crash = [line for line in adb("logcat", "-d").decode("utf8", "ignore").splitlines() if re.search(r"FATAL EXCEPTION|AndroidRuntime: |ReactNativeJS.*(Error|Warning)", line)]
+    print("\n".join(crash[:60]))
+    for token in people:
+        try: api("/account", token, {"password": password}, "DELETE")
+        except Exception as error: print("cleanup:", error)
+if any("FATAL EXCEPTION" in line for line in crash): raise SystemExit("FAILED: the app crashed")
