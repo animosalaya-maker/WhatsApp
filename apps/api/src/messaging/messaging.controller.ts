@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query, UseGuards, ForbiddenException, UploadedFile, UseInterceptors, BadRequestException, StreamableFile } from "@nestjs/common";
+import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Put, Query, UseGuards, UploadedFile, UseInterceptors, BadRequestException, StreamableFile } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { createReadStream } from "node:fs";
 import { mkdir, writeFile, unlink } from "node:fs/promises";
@@ -10,21 +10,31 @@ import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
 import { CreateDirectDto } from "./dto/create-direct.dto";
 import { SendMessageDto } from "./dto/send-message.dto";
 import { EditMessageDto } from "./dto/edit-message.dto";
-import { MessagingGateway } from "./messaging.gateway";
+import { ConversationPreferencesDto, ConversationRulesDto } from "./dto/conversation-preferences.dto";
+import { LibraryService } from "./library.service";
+import { expiryOf, MessagingGateway } from "./messaging.gateway";
+import { detectImage, detectVoice } from "../common/file-type";
+
+const MAX_VOICE_MS = 15 * 60_000;
 
 @Controller("conversations")
 @UseGuards(SessionAuthGuard)
 export class MessagingController {
-  constructor(private readonly prisma: PrismaService, private readonly gateway: MessagingGateway) {}
+  constructor(private readonly prisma: PrismaService, private readonly gateway: MessagingGateway, private readonly library: LibraryService) {}
 
   @Post("direct")
   async createDirect(@CurrentSession() session: WaslSession, @Body() dto: CreateDirectDto) {
-    const target = await this.prisma.user.findUnique({
-      where: { waslId: dto.targetWaslId },
+    const target = await this.prisma.user.findFirst({
+      where: dto.username ? { profile: { username: dto.username } } : { waslId: dto.targetWaslId },
       select: { id: true },
     });
-    if (!target) throw new NotFoundException("WASL ID was not found.");
-    if (target.id === session.userId) throw new ForbiddenException("You cannot start a direct conversation with yourself.");
+    if (!target) throw new NotFoundException(dto.username ? "Username was not found." : "WASL ID was not found.");
+    // A chat with yourself holds personal notes.
+    if (target.id === session.userId) return this.prisma.conversation.upsert({
+      where: { directKey: `self:${target.id}` },
+      create: { type: "DIRECT", directKey: `self:${target.id}`, participants: { create: [{ userId: target.id }] } },
+      update: {}, select: { id: true, type: true, createdAt: true },
+    });
     await this.assertNotBlocked(session.userId, target.id);
 
     const directKey = [session.userId, target.id].sort().join(":");
@@ -58,26 +68,138 @@ export class MessagingController {
       orderBy: { updatedAt: "desc" },
       include: {
         participants: {
-          where: { userId: { not: session.userId } },
           select: {
+            userId: true,
+            favorite: true, mutedUntil: true, clearedAt: true, pinnedAt: true, archived: true, saveMedia: true, lists: true,
+            lastReadAt: true,
             user: {
               select: {
                 waslId: true,
-                profile: { select: { displayName: true, username: true, avatarUrl: true } },
-                privacy: { select: { profileVisibility: true } },
+                profile: { select: { displayName: true, username: true, avatarUrl: true, verifiedAt: true } },
+                privacy: { select: { profileVisibility: true, readReceipts: true } },
               },
             },
           },
         },
-        messages: { where: { deletedAt: null }, orderBy: { createdAt: "desc" }, take: 1,
-          select: { id: true, body: true, senderId: true, createdAt: true } },
+        messages: { where: { deletedAt: null }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1,
+          select: { id: true, body: true, senderId: true, createdAt: true,
+            attachments: { select: { id: true, originalName: true, mimeType: true, size: true, durationMs: true } } } },
       },
     });
-    return rows.map(({ participants, messages, ...conversation }) => ({
-      ...conversation,
-      peer: participants[0]?.user ? { ...participants[0].user, profile: participants[0].user.privacy?.profileVisibility === "NOBODY" ? null : participants[0].user.profile, privacy: undefined } : null,
-      lastMessage: messages[0] ?? null,
-    }));
+    const unread = await this.prisma.$queryRaw<{ conversationId: string; count: number }[]>`
+      SELECT m.conversation_id AS "conversationId", COUNT(*)::int AS "count"
+      FROM messages m
+      JOIN conversation_participants p ON p.conversation_id = m.conversation_id AND p.user_id = ${session.userId}
+      WHERE m.sender_id <> ${session.userId} AND m.deleted_at IS NULL
+        AND (p.last_read_at IS NULL OR m.created_at > p.last_read_at)
+        AND (p.cleared_at IS NULL OR m.created_at > p.cleared_at)
+      GROUP BY m.conversation_id`;
+    const unreadByConversation = new Map(unread.map((row) => [row.conversationId, row.count]));
+    return rows.map(({ participants, messages, directKey, ...conversation }) => {
+      const mine = participants.find((participant) => participant.userId === session.userId);
+      const other = participants.find((participant) => participant.userId !== session.userId);
+      return {
+        ...conversation,
+        self: directKey?.startsWith("self:") ?? false,
+        favorite: mine?.favorite ?? false,
+        pinnedAt: mine?.pinnedAt ?? null, archived: mine?.archived ?? false, mutedUntil: mine?.mutedUntil ?? null, saveMedia: mine?.saveMedia ?? false, lists: mine?.lists ?? [],
+        unreadCount: unreadByConversation.get(conversation.id) ?? 0,
+        peerReadAt: other && other.user.privacy?.readReceipts !== false ? other.lastReadAt : null,
+        peer: other
+          ? { waslId: other.user.waslId, username: other.user.profile?.username ?? null, profile: other.user.privacy?.profileVisibility === "NOBODY" ? null : other.user.profile }
+          : null,
+        lastMessage: messages[0] && (!mine?.clearedAt || messages[0].createdAt > mine.clearedAt) ? messages[0] : null,
+      };
+    });
+  }
+
+  @Patch(":id/preferences")
+  async updatePreferences(
+    @CurrentSession() session: WaslSession,
+    @Param("id") conversationId: string,
+    @Body() dto: ConversationPreferencesDto,
+  ) {
+    await this.assertMember(conversationId, session.userId);
+    return this.prisma.conversationParticipant.update({
+      where: { conversationId_userId: { conversationId, userId: session.userId } },
+      data: {
+        favorite: dto.favorite, archived: dto.archived, saveMedia: dto.saveMedia, lists: dto.lists,
+        ...(dto.pinned === undefined ? {} : { pinnedAt: dto.pinned ? new Date() : null }),
+        ...(dto.muteSeconds === undefined ? {} : { mutedUntil: dto.muteSeconds === 0 ? null : dto.muteSeconds < 0 ? new Date("9999-01-01T00:00:00Z") : new Date(Date.now() + dto.muteSeconds * 1000) }),
+      },
+      select: { favorite: true, archived: true, pinnedAt: true, mutedUntil: true, saveMedia: true, lists: true },
+    });
+  }
+
+  @Patch(":id/rules")
+  async updateRules(@CurrentSession() session: WaslSession, @Param("id") conversationId: string, @Body() dto: ConversationRulesDto) {
+    await this.assertMember(conversationId, session.userId);
+    const rules = await this.prisma.conversation.update({
+      where: { id: conversationId },
+      data: { restricted: dto.restricted, ...(dto.disappearSeconds === undefined ? {} : { disappearSeconds: dto.disappearSeconds || null }) },
+      select: { disappearSeconds: true, restricted: true },
+    });
+    this.gateway.notifyActivity(conversationId);
+    return rules;
+  }
+
+  @Get(":id/details")
+  async details(@CurrentSession() session: WaslSession, @Param("id") conversationId: string) {
+    await this.assertMember(conversationId, session.userId);
+    return this.library.details(session.userId, conversationId);
+  }
+
+  @Get(":id/library")
+  async libraryItems(@CurrentSession() session: WaslSession, @Param("id") conversationId: string, @Query("kind") kind?: string, @Query("before") before?: string) {
+    await this.assertMember(conversationId, session.userId);
+    return this.library.library(session.userId, conversationId, kind, before);
+  }
+
+  @Get(":id/search")
+  async search(@CurrentSession() session: WaslSession, @Param("id") conversationId: string, @Query("q") query?: string) {
+    await this.assertMember(conversationId, session.userId);
+    return this.library.search(session.userId, conversationId, query);
+  }
+
+  @Get(":id/starred")
+  async starred(@CurrentSession() session: WaslSession, @Param("id") conversationId: string) {
+    await this.assertMember(conversationId, session.userId);
+    return this.library.starred(session.userId, conversationId);
+  }
+
+  @Post(":id/clear")
+  async clear(@CurrentSession() session: WaslSession, @Param("id") conversationId: string) {
+    await this.assertMember(conversationId, session.userId);
+    return this.library.clear(session.userId, conversationId);
+  }
+
+  @Put(":id/messages/:messageId/star")
+  async star(@CurrentSession() session: WaslSession, @Param("id") conversationId: string, @Param("messageId") messageId: string) {
+    await this.assertMember(conversationId, session.userId);
+    return this.library.star(session.userId, conversationId, messageId, true);
+  }
+
+  @Delete(":id/messages/:messageId/star")
+  async unstar(@CurrentSession() session: WaslSession, @Param("id") conversationId: string, @Param("messageId") messageId: string) {
+    await this.assertMember(conversationId, session.userId);
+    return this.library.star(session.userId, conversationId, messageId, false);
+  }
+
+  /** People in a direct conversation count as contacts, so only NOBODY hides presence. */
+  @Get(":id/presence")
+  async presence(@CurrentSession() session: WaslSession, @Param("id") conversationId: string) {
+    await this.assertMember(conversationId, session.userId);
+    const other = await this.prisma.conversationParticipant.findFirst({
+      where: { conversationId, userId: { not: session.userId } },
+      select: { userId: true, user: { select: { privacy: { select: { lastSeenVisibility: true } } } } },
+    });
+    if (!other || other.user.privacy?.lastSeenVisibility === "NOBODY") return { online: false, lastSeenAt: null };
+    const latest = await this.prisma.session.findFirst({
+      where: { userId: other.userId },
+      orderBy: { lastSeenAt: "desc" },
+      select: { lastSeenAt: true },
+    });
+    return { online: await this.gateway.isOnline(other.userId), lastSeenAt: latest?.lastSeenAt ?? null };
   }
 
   @Post(":id/attachments")
@@ -86,27 +208,33 @@ export class MessagingController {
     @CurrentSession() session: WaslSession,
     @Param("id") conversationId: string,
     @UploadedFile() file?: any,
+    @Body("durationMs") rawDuration?: string,
   ) {
-    await this.assertMember(conversationId, session.userId);
+    const { conversation: rules } = await this.assertMember(conversationId, session.userId);
     if (!file?.buffer || !Buffer.isBuffer(file.buffer)) throw new BadRequestException("A file is required.");
-    const detected = this.detectAllowedFile(file.buffer);
-    if (!detected) throw new BadRequestException("Only JPEG, PNG, WebP images and PDF documents are supported.");
+    // A duration marks a voice message.
+    const durationMs = rawDuration === undefined ? null : Number(rawDuration);
+    if (durationMs !== null && (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > MAX_VOICE_MS)) {
+      throw new BadRequestException("Invalid voice message duration.");
+    }
+    const detected = durationMs === null ? this.detectAllowedFile(file.buffer) : detectVoice(file.buffer);
+    if (!detected) throw new BadRequestException("Only JPEG, PNG, WebP images, PDF documents and voice messages are supported.");
     const root = process.env.MEDIA_STORAGE_DIR || "/var/lib/wasl/media";
     const storageKey = `${randomUUID()}.${detected.extension}`;
     const destination = join(root, storageKey);
     await mkdir(root, { recursive: true, mode: 0o750 });
     await writeFile(destination, file.buffer, { flag: "wx", mode: 0o640 });
     try {
-      const originalName = basename(String(file.originalname || "file")).replace(/[\\u0000-\\u001f\\u007f]/g, "").slice(0, 255) || "file";
+      const originalName = basename(String(file.originalname || "file")).replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 255) || "file";
       const sha256 = createHash("sha256").update(file.buffer).digest("hex");
       const result = await this.prisma.$transaction(async (tx: any) => {
         const message = await tx.message.create({
-          data: { conversationId, senderId: session.userId, body: "[attachment]" },
+          data: { conversationId, senderId: session.userId, body: "[attachment]", ...expiryOf(rules) },
           select: { id: true, conversationId: true, senderId: true, body: true, createdAt: true },
         });
         const attachment = await tx.messageAttachment.create({
-          data: { messageId: message.id, uploaderId: session.userId, storageKey, originalName, mimeType: detected.mimeType, size: file.size, sha256 },
-          select: { id: true, originalName: true, mimeType: true, size: true, sha256: true, createdAt: true },
+          data: { messageId: message.id, uploaderId: session.userId, storageKey, originalName, mimeType: detected.mimeType, size: file.size, sha256, durationMs },
+          select: { id: true, originalName: true, mimeType: true, size: true, sha256: true, durationMs: true, createdAt: true },
         });
         await tx.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
         return { message, attachment };
@@ -139,9 +267,8 @@ export class MessagingController {
   }
 
   private detectAllowedFile(buffer: Buffer): { mimeType: string; extension: string } | null {
-    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return { mimeType: "image/jpeg", extension: "jpg" };
-    if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { mimeType: "image/png", extension: "png" };
-    if (buffer.length >= 12 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") return { mimeType: "image/webp", extension: "webp" };
+    const image = detectImage(buffer);
+    if (image) return image;
     if (buffer.length >= 5 && buffer.toString("ascii", 0, 5) === "%PDF-") return { mimeType: "application/pdf", extension: "pdf" };
     return null;
   }
@@ -152,9 +279,9 @@ export class MessagingController {
     @Param("id") conversationId: string,
     @Body() dto: SendMessageDto,
   ) {
-    await this.assertMember(conversationId, session.userId);
+    const { conversation: rules } = await this.assertMember(conversationId, session.userId);
     const message = await this.prisma.message.create({
-      data: { conversationId, senderId: session.userId, body: dto.body.trim() },
+      data: { conversationId, senderId: session.userId, body: dto.body.trim(), ...expiryOf(rules) },
       select: { id: true, conversationId: true, senderId: true, body: true, createdAt: true },
     });
     await this.prisma.conversation.update({
@@ -216,35 +343,45 @@ export class MessagingController {
     @CurrentSession() session: WaslSession,
     @Param("id") conversationId: string,
     @Query("before") before?: string,
+    @Query("beforeId") beforeId?: string,
   ) {
-    await this.assertMember(conversationId, session.userId);
+    const { clearedAt } = await this.assertMember(conversationId, session.userId);
     const beforeDate = before ? new Date(before) : undefined;
-    if (before && (!beforeDate || Number.isNaN(beforeDate.getTime()))) {
-      throw new NotFoundException("Invalid message cursor.");
+    if ((before && (!beforeDate || Number.isNaN(beforeDate.getTime()))) || (!!before !== !!beforeId)) {
+      throw new BadRequestException("Invalid message cursor.");
     }
     const messages = await this.prisma.message.findMany({
       where: {
         conversationId,
         deletedAt: null,
-        ...(beforeDate ? { createdAt: { lt: beforeDate } } : {}),
+        ...(clearedAt ? { createdAt: { gt: clearedAt } } : {}),
+        ...(beforeDate && beforeId ? {
+          OR: [
+            { createdAt: { lt: beforeDate } },
+            { createdAt: beforeDate, id: { lt: beforeId } },
+          ],
+        } : {}),
       },
-      orderBy: { createdAt: "desc" },
-      take: 50,
-      select: { id: true, senderId: true, body: true, createdAt: true, editedAt: true,
-        attachments: { select: { id: true, originalName: true, mimeType: true, size: true, createdAt: true } } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 51,
+      select: { id: true, senderId: true, body: true, createdAt: true, editedAt: true, stars: { where: { userId: session.userId }, select: { userId: true } },
+        attachments: { select: { id: true, originalName: true, mimeType: true, size: true, durationMs: true, createdAt: true } } },
     });
-    return { items: messages.reverse(), hasMore: messages.length === 50 };
+    const hasMore = messages.length > 50;
+    if (hasMore) messages.pop();
+    return { items: messages.reverse().map(({ stars, ...message }) => ({ ...message, starred: !!stars?.length })), hasMore };
   }
 
   private async assertMember(conversationId: string, userId: string) {
     const membership = await this.prisma.conversationParticipant.findUnique({
       where: { conversationId_userId: { conversationId, userId } },
-      select: { id: true, conversation: { select: { participants: { select: { userId: true } } } } },
+      select: { id: true, clearedAt: true, conversation: { select: { disappearSeconds: true, participants: { select: { userId: true } } } } },
     });
     if (!membership) throw new NotFoundException("Conversation not found.");
     for (const participant of membership.conversation?.participants ?? []) {
       if (participant.userId !== userId) await this.assertNotBlocked(userId, participant.userId);
     }
+    return membership;
   }
 
   private async assertNotBlocked(userId: string, otherUserId: string) {

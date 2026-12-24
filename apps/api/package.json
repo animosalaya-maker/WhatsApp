@@ -9,7 +9,8 @@
     "test": "node --test test/*.test.cjs",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
-    "db:migrate:dev": "prisma migrate dev"
+    "db:migrate:dev": "prisma migrate dev",
+    "test:e2e": "node --test test/e2e/api.e2e.cjs"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",
@@ -21,6 +22,7 @@
     "@prisma/client": "^6.2.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
+    "google-auth-library": "^9.15.1",
     "helmet": "^8.1.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
@@ -30,6 +32,7 @@
     "@nestjs/cli": "^10.4.9",
     "@types/node": "^22.10.5",
     "prisma": "^6.2.1",
+    "socket.io-client": "^4.8.1",
     "typescript": "^5.7.3"
   }
 }

@@ -1,0 +1,143 @@
+name: WASL Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: "Public API address, ending in /api (default: the WASL_API_URL repository variable)"
+        required: false
+      google_client_id:
+        description: "OAuth web client ID for Google sign-in (default: the WASL_GOOGLE_CLIENT_ID repository variable)"
+        required: false
+  push:
+    branches:
+      - feature/mobile-profile-settings
+    paths:
+      - "apps/mobile/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/android-apk.yml"
+
+permissions:
+  contents: read
+
+env:
+  EXPO_PUBLIC_API_URL: ${{ inputs.api_url || vars.WASL_API_URL }}
+  EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ inputs.google_client_id || vars.WASL_GOOGLE_CLIENT_ID }}
+
+jobs:
+  build-android-apk:
+    name: Build installable Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # A manual build must be usable on a phone. Until the server exists, a push still
+      # verifies the build, but the result is clearly labelled and reports itself as unconfigured.
+      - name: Check API address
+        run: |
+          if [ -z "$EXPO_PUBLIC_API_URL" ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo "::warning::WASL_API_URL is not set. This APK cannot register or log in."
+            echo "APK_NAME=wasl-android-NO-SERVER" >> "$GITHUB_ENV"
+          else
+            node apps/mobile/scripts/check-api-url.mjs
+            curl --fail --silent --show-error --max-time 20 "${EXPO_PUBLIC_API_URL%/}/health/ready"
+            echo "APK_NAME=wasl-android" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate native Android project
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --no-install
+        env:
+          CI: 1
+
+      - name: Fix Node module resolution for generated Gradle scripts
+        working-directory: apps/mobile/android
+        run: |
+          sed -i 's|entryFile = .*|entryFile = file("$projectRoot/index.js")|' app/build.gradle
+
+      - name: Align Kotlin with Compose compiler
+        working-directory: apps/mobile/android
+        shell: bash
+        run: |
+          repo_root="$(cd ../../.. && pwd)"
+          echo "--- Kotlin 1.9.24 declarations across generated project and dependencies ---"
+          grep -RIn --exclude-dir=.git --exclude-dir=.gradle --exclude-dir=build --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' "$repo_root/apps/mobile/android" "$repo_root/node_modules" || true
+          mapfile -t version_files < <(grep -RIl --exclude-dir=.git --exclude-dir=.gradle --exclude-dir=build --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' "$repo_root/apps/mobile/android" "$repo_root/node_modules" || true)
+          if [ "${#version_files[@]}" -eq 0 ]; then
+            echo 'No Kotlin 1.9.24 declaration found. Inspect generated build configuration.'
+            find "$repo_root/apps/mobile/android" -maxdepth 3 -type f \( -name '*.gradle' -o -name '*.properties' -o -name '*.toml' \) -print
+            exit 1
+          fi
+          for file in "${version_files[@]}"; do
+            sed -i 's/1\.9\.24/1.9.25/g' "$file"
+          done
+          echo "--- Kotlin 1.9.25 declarations after patch ---"
+          grep -RIn --exclude-dir=.git --exclude-dir=.gradle --exclude-dir=build --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.25' "$repo_root/apps/mobile/android" "$repo_root/node_modules" || true
+          if grep -RIn --exclude-dir=.git --exclude-dir=.gradle --exclude-dir=build --include='*.gradle' --include='*.gradle.kts' --include='*.properties' --include='*.toml' '1.9.24' "$repo_root/apps/mobile/android" "$repo_root/node_modules"; then
+            echo 'A stale Kotlin 1.9.24 declaration remains.'
+            exit 1
+          fi
+
+      - name: Inspect generated Android Gradle configuration
+        working-directory: apps/mobile/android
+        run: |
+          echo '--- app/build.gradle (first 80 lines) ---'
+          nl -ba app/build.gradle | sed -n '1,80p'
+          echo '--- gradle properties ---'
+          cat gradle.properties
+
+      # Release code, signed with the standard development key: installable by hand, not for Google Play.
+      - name: Build release APK
+        working-directory: apps/mobile/android
+        run: |
+          # The public package servers sometimes refuse for a minute; anything already fetched is kept.
+          for pause in 60 120 0; do
+            ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/build.log && exit 0
+            grep -q 'status code 429' /tmp/build.log && [ "$pause" -gt 0 ] || exit 1
+            sleep "$pause"
+          done
+        shell: bash
+
+      - name: Verify APK contents
+        shell: bash
+        run: |
+          apk=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          unzip -p "$apk" assets/index.android.bundle > /tmp/bundle.js
+          test "$(stat -c %s /tmp/bundle.js)" -gt 500000 || { echo 'JavaScript bundle is missing.'; exit 1; }
+          if grep -aq 'localhost:4000' /tmp/bundle.js; then echo 'Bundle contains a localhost API address.'; exit 1; fi
+          if [ -n "$EXPO_PUBLIC_API_URL" ]; then grep -aqF "${EXPO_PUBLIC_API_URL%/}" /tmp/bundle.js || { echo 'API address is not embedded.'; exit 1; }; fi
+          if [ -n "$EXPO_PUBLIC_GOOGLE_CLIENT_ID" ]; then grep -aqF "$EXPO_PUBLIC_GOOGLE_CLIENT_ID" /tmp/bundle.js || { echo "Google client ID is not embedded."; exit 1; }; fi
+          # The Android OAuth client in Google Cloud must carry this fingerprint.
+          keytool -printcert -jarfile "$apk" 2>/dev/null | grep -E "SHA1|SHA256" || "$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)" verify --print-certs "$apk" | grep SHA-1
+          aapt="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" | grep -E '^(package|sdkVersion|targetSdkVersion|uses-permission)'
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > /tmp/manifest.txt
+          for service in com.wasl.call.CallService com.oney.WebRTCModule.MediaProjectionService; do grep -q "$service" /tmp/manifest.txt || { echo "$service is missing."; exit 1; }; done
+          if grep -E 'usesCleartextTraffic.*0xffffffff|debuggable.*0xffffffff' /tmp/manifest.txt; then echo 'Release must not be debuggable or allow plain HTTP.'; exit 1; fi
+          (cd "$(dirname "$apk")" && sha256sum app-release.apk | tee app-release.apk.sha256)
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: |
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 14

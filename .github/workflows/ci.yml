@@ -1,8 +1,11 @@
 name: WASL CI
 
+permissions:
+  contents: read
+
 on:
   push:
-    branches: [main]
+    branches: [main, "wasl-**"]
   pull_request:
     branches: [main]
 
@@ -19,7 +22,7 @@ jobs:
         with:
           node-version: 20
       - name: Install workspace dependencies
-        run: npm install
+        run: npm ci --no-audit --no-fund
       - name: Generate Prisma client
         run: npm run db:generate
       - name: Build API
@@ -30,3 +33,70 @@ jobs:
         run: npm run build:web
       - name: Type-check Mobile
         run: npm run typecheck:mobile
+      - name: Test Mobile build checks
+        run: npm --workspace @wasl/mobile test
+
+  production-stack:
+    name: Production containers, migrations, end-to-end and backup
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: docker-compose.coolify.yml:docker-compose.ci.yml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Generate throwaway passwords
+        run: |
+          echo "SERVICE_PASSWORD_WASLDB=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "SERVICE_PASSWORD_WASLTURN=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          # A documentation address: the relay refuses private ones such as the runner's own.
+          sudo ip addr add 203.0.113.10/32 dev lo
+          echo "TURN_HOST=203.0.113.10" >> "$GITHUB_ENV"
+      - name: Only the call relay may be reachable without the proxy
+        run: |
+          docker compose -f docker-compose.coolify.yml config --format json > /tmp/compose.json
+          test "$(jq -r '[.services | to_entries[] | select(.value.ports or .value.network_mode == "host") | .key] | join(",")' /tmp/compose.json)" = wasl-turn
+          test "$(jq '[.services[] | select(.container_name)] | length' /tmp/compose.json)" = 0
+      - name: Build, migrate and start
+        # Coolify creates every container before it starts any, which also decides who owns a new volume.
+        run: docker compose build --quiet && docker compose create && docker compose up -d --wait --wait-timeout 300 wasl-api
+      - name: Check that the schema matches the migrations
+        run: docker compose run --rm wasl-migrate npm --workspace @wasl/api exec -- prisma migrate status
+      - name: Check that the migrations produce the schema
+        run: docker compose run --rm wasl-migrate npm --workspace @wasl/api exec -- prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
+      - name: The API can store photos
+        run: docker compose exec -T wasl-api sh -c 'for d in media reels; do touch /var/lib/wasl/$d/check && rm /var/lib/wasl/$d/check; done'
+      - name: Call relay accepts its own credentials and rejects others
+        run: |
+          docker compose up -d wasl-turn; sleep 3
+          docker compose logs wasl-turn | tail -5
+          allocate() { timeout 20 docker compose exec -T wasl-turn turnutils_uclient -v -n 1 -m 1 -e 1.1.1.1 -W "$1" -u test "$TURN_HOST" 2>&1 || true; }
+          allocate "$SERVICE_PASSWORD_WASLTURN" | tee /tmp/turn-good | grep -E 'allocate' | head
+          grep -q 'success' /tmp/turn-good
+          allocate wrong-secret > /tmp/turn-bad; ! grep -q 'success' /tmp/turn-bad
+      - name: Two callers can talk when both need the relay
+        run: |
+          image="$(docker compose config --format json | jq -r '.services["wasl-turn"].image')"
+          timeout 60 docker run --rm --entrypoint turnutils_uclient "$image" -y -c -n 20 -m 2 -W "$SERVICE_PASSWORD_WASLTURN" -u test "$TURN_HOST" > /tmp/relay 2>&1 || true
+          tail -12 /tmp/relay; docker compose logs wasl-turn | tail -15
+          grep -Eq 'tot_send_msgs=([1-9][0-9]*), tot_recv_msgs=\1' /tmp/relay
+      - name: End-to-end test
+        run: npm ci --no-audit --no-fund --workspace @wasl/api && npm --workspace @wasl/api run test:e2e
+        env:
+          E2E_API_URL: http://127.0.0.1:4000/api
+      - name: Back up, damage, restore
+        run: |
+          count() { docker compose exec -T wasl-db psql -U wasl -d wasl -Atc 'select count(*) from users'; }
+          before="$(count)"; test "$before" -gt 0
+          docker compose up -d --build wasl-backup
+          for i in $(seq 30); do docker compose logs wasl-backup | grep -q 'Backup written' && break; sleep 1; done
+          name="$(docker compose exec -T wasl-backup ls /backups | tail -1)"; test -n "$name"
+          docker compose exec -T wasl-db psql -U wasl -d wasl -c 'delete from users'
+          test "$(count)" -eq 0
+          docker compose exec -T wasl-backup restore.sh "$name" --yes
+          test "$(count)" -eq "$before"
+          curl --fail --silent http://127.0.0.1:4000/api/health/ready
+      - name: Logs
+        if: failure()
+        run: docker compose logs --no-color --tail 200

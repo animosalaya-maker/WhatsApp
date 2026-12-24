@@ -1,82 +1,156 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, Switch,
-  ScrollView, StatusBar, StyleSheet, Text, TextInput, View
-} from "react-native";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ActivityIndicator, AppState, BackHandler, Modal, Pressable, ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { Cairo_400Regular, Cairo_600SemiBold, Cairo_700Bold, useFonts } from "@expo-google-fonts/cairo";
 import * as SecureStore from "expo-secure-store";
-import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system";
-import * as Sharing from "expo-sharing";
-import { SafeAreaView } from "react-native-safe-area-context";
+import * as LocalAuthentication from "expo-local-authentication";
+import * as SplashScreen from "expo-splash-screen";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { io, Socket } from "socket.io-client";
+import { api, errorMessage, isSessionExpired } from "./src/api";
+import { API_URL, SOCKET_URL } from "./src/config";
+import { LogoStack, Wave } from "./src/components/Logo";
+import { Button, Header, IconName, T } from "./src/components/ui";
+import { AuthScreen, ChooseUsernameScreen } from "./src/screens/Auth";
+import { CallEngine, CallPeer } from "./src/call";
+import { CallScreen, CallStrip, IncomingBanner } from "./src/screens/Call";
+import { CallsScreen, useCalls } from "./src/screens/Calls";
+import { ContactScreen } from "./src/screens/Contact";
+import { ReelEditor } from "./src/screens/ReelEditor";
+import { PersonReels, ReelsScreen, ReelViewer, Viewing } from "./src/screens/Reels";
+import { StatusScreen } from "./src/screens/Status";
+import { ChatScreen } from "./src/screens/Chat";
+import { ChatsScreen, NewChatSheet } from "./src/screens/Chats";
+import { ProfileScreen } from "./src/screens/Profile";
+import { MeScreen, SettingsPage, SettingsPages } from "./src/screens/Settings";
+import { forgetAccount, getPrefs, loadLast, loadPrefs, saveLast, usePrefs } from "./src/store";
+import { Launch, leaveLockScreen, phoneLocked, registerPush, takeLaunch } from "./src/push";
+import { Slide } from "./src/components/Motion";
+import { colors, fonts } from "./src/theme";
+import { ChatPreferences, Conversation, Me, personName, Profile } from "./src/types";
 
-const API = (process.env.EXPO_PUBLIC_API_URL || "http://localhost:4000/api").replace(/\/$/, "");
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 const SESSION_KEY = "wasl_session";
-
-type Profile = { displayName: string; username?: string | null; avatarUrl?: string | null; bio?: string | null };
-type Me = { id: string; waslId: string; profile: Profile };
-type PrivacySettings = { lastSeenVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; profileVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; aboutVisibility: "EVERYONE" | "CONTACTS" | "NOBODY"; readReceipts: boolean };
-type Attachment = { id: string; originalName: string; mimeType: string; size: number };
-type DeviceSession = { id: string; deviceName?: string | null; deviceType?: string | null; lastSeenAt: string; createdAt: string; expiresAt: string; isCurrent: boolean };
-type Message = { id: string; conversationId?: string; senderId: string; body: string; createdAt: string; attachment?: Attachment; attachments?: Attachment[] };
-type Conversation = {
-  id: string; peer?: { waslId: string; profile?: Profile } | null;
-  lastMessage?: Message | null;
-};
-
-async function api<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init.headers || {})
-    }
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = Array.isArray(data.message) ? data.message.join("، ") : data.message;
-    throw new Error(message || "تعذّر تنفيذ الطلب");
-  }
-  return data as T;
-}
+type Tab = "chats" | "calls" | "reels" | "status" | "profile";
 
 export default function App() {
+  const [fontsLoaded, fontError] = useFonts({ Cairo_400Regular, Cairo_600SemiBold, Cairo_700Bold });
+  const loaded = fontsLoaded || !!fontError;
+  useEffect(() => { if (loaded) void SplashScreen.hideAsync().catch(() => undefined); }, [loaded]);
+  if (!loaded) return null;
+  return (
+    <SafeAreaProvider>
+      <StatusBar barStyle="light-content" backgroundColor={colors.background} />
+      <SafeAreaView style={styles.safe}><Wasl /></SafeAreaView>
+    </SafeAreaProvider>
+  );
+}
+
+function Wasl() {
+  const [restoring, setRestoring] = useState(true);
   const [token, setToken] = useState("");
   const [me, setMe] = useState<Me | null>(null);
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [targetId, setTargetId] = useState("");
-  const [draft, setDraft] = useState("");
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [active, setActive] = useState<Conversation | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<Tab>("chats");
+  // Tabs are built when first opened and then stay, so returning to one is instant.
+  const [visited, setVisited] = useState<Tab[]>(["chats"]);
+  // A page above the tabs; null shows the tabs.
+  const [page, setPage] = useState<SettingsPage | null>(null);
+  const [typing, setTyping] = useState<string[]>([]);
+  // A new number builds the open chat again, after its content was cleared.
+  const [chatVersion, setChatVersion] = useState(0);
+  const [minimized, setMinimized] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
-  const [socketState, setSocketState] = useState("غير متصل");
-  const [safetyOpen, setSafetyOpen] = useState(false);
-  const [privacy, setPrivacy] = useState<PrivacySettings>({ lastSeenVisibility: "CONTACTS", profileVisibility: "EVERYONE", aboutVisibility: "CONTACTS", readReceipts: true });
-  const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
-  const [deviceSessions, setDeviceSessions] = useState<DeviceSession[]>([]);
-  const socketRef = useRef<Socket | null>(null);
-  const activeIdRef = useRef<string | null>(null);
-  const readyRef = useRef(false);
+  const [toast, setToast] = useState("");
+  const [socket, setSocket] = useState<Socket | null>(null);
+  const [ready, setReady] = useState(false);
+  const [newChat, setNewChat] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState("");
+  const [contact, setContact] = useState(false);
+  const [reel, setReel] = useState<Viewing | "new" | null>(null);
+  // Raised whenever reels change, so open lists load again.
+  const [reelVersion, setReelVersion] = useState(0);
+  const reelsChanged = useCallback(() => setReelVersion(value => value + 1), []);
+  const closeReel = useCallback(() => setReel(null), []);
+  const [engine] = useState(() => new CallEngine());
+  const call = useSyncExternalStore(engine.subscribe, engine.getState);
+  const secondCall = useSyncExternalStore(engine.subscribe, engine.getOther);
+  // Every new call opens on the whole screen, except one that comes in while the app is used.
+  const incoming = call?.phase === "incoming";
+  useEffect(() => { if (!call) setMinimized(false); }, [call]);
+  useEffect(() => { if (incoming && !phoneLocked()) setMinimized(true); }, [incoming]);
+  // Opened by pressing a notification: the call or chat it was about.
+  const [launch, setLaunch] = useState<Launch>(null);
+  useEffect(() => {
+    const read = () => { const found = takeLaunch(); if (found) setLaunch(found); engine.opened(); };
+    read();
+    const subscription = AppState.addEventListener("change", state => { if (state === "active") read(); });
+    return () => subscription.remove();
+  }, [engine]);
+  const opening = !!launch?.call && !call;
+  useEffect(() => {
+    if (!launch?.call) return;
+    if (engine.callId === launch.call) {
+      setMinimized(false);
+      if (launch.answer) void engine.accept();
+      setLaunch(null);
+      return;
+    }
+    // The call ended before the app was ready.
+    const timer = setTimeout(() => { setLaunch(null); if (!engine.state) leaveLockScreen(); }, 15_000);
+    return () => clearTimeout(timer);
+  }, [launch, call, engine]);
+  // Nothing but the call may be seen over a locked screen.
+  const hadCall = useRef(false);
+  useEffect(() => { if (call) hadCall.current = true; else if (hadCall.current) { hadCall.current = false; leaveLockScreen(); } }, [call]);
+  const minimize = useCallback(() => { if (!phoneLocked()) setMinimized(true); }, []);
+  const activeId = useRef<string | null>(null);
+  activeId.current = active?.id ?? null;
 
-  const loadConversations = useCallback(async (auth = token) => {
-    if (!auth) return;
-    const rows = await api<Conversation[]>("/conversations", auth);
-    setConversations(rows);
-  }, [token]);
+  const notify = useCallback((message: string) => setToast(message), []);
+  const calls = useCalls(token, socket, ready, tab === "calls" && !page && !active, notify);
+  const openTab = useCallback((next: Tab) => { setVisited(list => list.includes(next) ? list : [...list, next]); setTab(next); }, []);
+  const ownId = useRef("");
+  ownId.current = me?.id ?? "";
+  useEffect(() => { if (me) saveLast({ me, conversations }); }, [me, conversations]);
+  useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(""), 4500); return () => clearTimeout(timer); }, [toast]);
 
-  const loadHistory = useCallback(async (conversation: Conversation, auth = token) => {
-    const result = await api<{ items: Message[] }>(`/conversations/${conversation.id}/messages`, auth);
-    setMessages(result.items);
+  const clearSession = useCallback(async () => {
+    engine.dispose();
+    await SecureStore.deleteItemAsync(SESSION_KEY).catch(() => undefined);
+    setToken(""); setVisited(["chats"]); setMe(null); setActive(null); setContact(false); setReel(null); setConversations([]); setTab("chats"); setPage(null); setTyping([]); setError("");
+    // After the state above, so nothing is saved again.
+    await forgetAccount();
+  }, [engine]);
+
+  useEffect(() => { if (token && ready) registerPush(token).catch(error => console.warn("WASL notifications", error)); }, [token, ready]);
+  useEffect(() => {
+    const found = launch?.chat && conversations.find(item => item.id === launch.chat);
+    if (!found) return;
+    setLaunch(null); setReel(null); setPage(null); setContact(false);
+    activeId.current = found.id; setActive(found);
+  }, [launch, conversations]);
+
+  const loadConversations = useCallback(async () => {
+    const rows = await api<Conversation[]>("/conversations", token);
+    // The open chat is being read, so its count would only flicker.
+    setConversations(rows.map(row => row.id === activeId.current ? { ...row, unreadCount: 0 } : row));
   }, [token]);
+  const refresh = useCallback(async () => { try { await loadConversations(); } catch (e) { notify(errorMessage(e, "تعذّر تحديث الدردشات")); } }, [loadConversations, notify]);
 
   useEffect(() => {
-    SecureStore.getItemAsync(SESSION_KEY).then(saved => { if (saved) setToken(saved); });
+    (async () => {
+      const [saved, last] = await Promise.all([SecureStore.getItemAsync(SESSION_KEY).catch(() => null), loadLast(), loadPrefs()]);
+      if (saved) {
+        // Shows the last known chats at once; the server's answer replaces them.
+        if (last?.me?.profile) { setMe(last.me); setConversations(last.conversations ?? []); }
+        setToken(saved);
+      }
+      setRestoring(false);
+    })().catch(() => setRestoring(false));
   }, []);
 
   useEffect(() => {
@@ -87,396 +161,237 @@ export default function App() {
         const profile = await api<Me>("/me", token);
         if (cancelled) return;
         setMe(profile);
-        await loadConversations(token);
-        await loadSafety();
+        await loadConversations();
       } catch (e) {
-        await SecureStore.deleteItemAsync(SESSION_KEY);
-        if (!cancelled) {
-          setToken("");
-          setMe(null);
-          setError(e instanceof Error ? e.message : "انتهت الجلسة");
-        }
+        if (cancelled) return;
+        // Only the server can end a session. Being offline must not sign the user out.
+        if (isSessionExpired(e)) await clearSession();
+        else setError(errorMessage(e, "تعذّر الاتصال"));
       }
     })();
     return () => { cancelled = true; };
-  }, [token, loadConversations]);
+  }, [token, attempt, loadConversations, clearSession]);
 
   useEffect(() => {
-    if (!token) return;
-    const socket = io(API.replace(/\/api$/, "") + "/messaging", {
-      auth: { token }, transports: ["websocket", "polling"]
+    if (!token || !API_URL) return;
+    const connection = io(SOCKET_URL, { auth: { token }, transports: ["websocket", "polling"] });
+    const reload = () => { loadConversations().catch(() => undefined); };
+    connection.on("messaging:ready", () => { setReady(true); reload(); });
+    connection.on("disconnect", reason => {
+      setReady(false);
+      // The server closes the connection when this device is signed out remotely.
+      if (reason === "io server disconnect") api("/me", token).then(() => connection.connect()).catch(e => { if (isSessionExpired(e)) void clearSession(); else setTimeout(() => connection.connect(), 5000); });
     });
-    socketRef.current = socket;
-    socket.on("connect", () => setSocketState("متصل"));
-    socket.on("disconnect", () => { readyRef.current = false; setSocketState("غير متصل"); });
-    socket.on("messaging:ready", () => {
-      readyRef.current = true;
-      if (activeIdRef.current) {
-        socket.emit("conversation:join", { conversationId: activeIdRef.current });
-        socket.emit("message:read", { conversationId: activeIdRef.current });
-      }
+    connection.on("conversation:activity", reload);
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    const stopped = ({ conversationId }: { conversationId: string }) => { clearTimeout(timers.get(conversationId)); setTyping(list => list.filter(item => item !== conversationId)); };
+    connection.on("typing:started", (payload: { conversationId: string; userId: string }) => {
+      if (payload.userId === ownId.current) return;
+      clearTimeout(timers.get(payload.conversationId));
+      timers.set(payload.conversationId, setTimeout(() => stopped(payload), 5000));
+      setTyping(list => list.includes(payload.conversationId) ? list : [...list, payload.conversationId]);
     });
-    socket.on("messaging:error", (payload: { message?: string }) => setError(payload?.message || "تعذّر الاتصال"));
-    socket.on("message:new", (message: Message) => {
-      if (activeIdRef.current === message.conversationId) {
-        setMessages(current => current.some(item => item.id === message.id) ? current : [...current, message]);
-      }
-      loadConversations().catch(() => undefined);
-    });
-    return () => {
-      readyRef.current = false;
-      socket.disconnect();
-      socketRef.current = null;
-    };
-  }, [token, loadConversations]);
+    connection.on("typing:stopped", stopped);
+    connection.on("message:new", stopped);
+    connection.on("message:read_receipt", reload);
+    const detach = engine.attach(connection);
+    setSocket(connection);
+    return () => { timers.forEach(timer => clearTimeout(timer)); detach(); connection.off(); connection.disconnect(); setSocket(null); setReady(false); };
+  }, [token, loadConversations, clearSession, engine]);
+
+  const closeChat = useCallback(() => { setActive(null); setContact(false); activeId.current = null; void refresh(); }, [refresh]);
 
   useEffect(() => {
-    activeIdRef.current = active?.id ?? null;
-    if (active?.id && readyRef.current) {
-      socketRef.current?.emit("conversation:join", { conversationId: active.id });
-      socketRef.current?.emit("message:read", { conversationId: active.id });
-    }
-  }, [active?.id]);
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      // The call goes on behind the other screens.
+      if (engine.state && !minimized) { if (engine.state.phase !== "ended") minimize(); return true; }
+      // The reel screens handle it themselves.
+      if (reel) return false;
+      if (contact) { setContact(false); return true; }
+      if (active) { closeChat(); return true; }
+      if (page === "reels") { setPage(null); return true; }
+      // The other pages go back by themselves.
+      if (page) return false;
+      if (me && tab !== "chats") { setTab("chats"); return true; }
+      return false;
+    });
+    return () => subscription.remove();
+  }, [active, contact, page, tab, me, reel, minimized, minimize, closeChat, engine]);
 
-  async function loadSafety() {
-    try {
-      const [settings, blocks, sessions] = await Promise.all([
-        api<PrivacySettings>("/safety/privacy", token),
-        api<any[]>("/safety/blocks", token),
-        api<DeviceSession[]>("/sessions", token)
-      ]);
-      setPrivacy(settings); setBlockedUsers(blocks); setDeviceSessions(sessions);
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر تحميل إعدادات الأمان"); }
-  }
-
-  async function savePrivacy(patch: Partial<PrivacySettings>) {
-    try { setPrivacy(await api<PrivacySettings>("/safety/privacy", token, { method: "PATCH", body: JSON.stringify(patch) })); }
-    catch (e) { setError(e instanceof Error ? e.message : "تعذر حفظ الخصوصية"); }
-  }
-
-  async function blockActiveUser() {
-    const waslId = active?.peer?.waslId;
-    if (!waslId) return;
-    Alert.alert("حظر المستخدم", "لن تتمكنوا من مراسلة بعضكما بعد الحظر.", [
-      { text: "إلغاء", style: "cancel" },
-      { text: "حظر", style: "destructive", onPress: async () => {
-        try {
-          await api("/safety/blocks", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId }) });
-          setActive(null); setMessages([]); await loadSafety(); await loadConversations();
-        } catch (e) { setError(e instanceof Error ? e.message : "تعذر حظر المستخدم"); }
-      } }
-    ]);
-  }
-
-  async function revokeDeviceSession(id: string) {
-    try {
-      await api("/sessions/" + id, token, { method: "DELETE" });
-      await loadSafety();
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إنهاء الجلسة"); }
-  }
-
-  async function reportActiveUser() {
-    const waslId = active?.peer?.waslId;
-    if (!waslId) return;
-    try {
-      await api("/safety/reports", token, { method: "POST", body: JSON.stringify({ targetWaslId: waslId, reason: "SPAM" }) });
-      setError("تم إرسال البلاغ للمراجعة");
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذر إرسال البلاغ"); }
-  }
-
-  async function authenticate() {
-    setBusy(true); setError("");
-    try {
-      const data = await api<{ session: { token: string } }>(
-        mode === "register" ? "/auth/register" : "/auth/login",
-        undefined,
-        { method: "POST", body: JSON.stringify({
-          email: email.trim(), password,
-          ...(mode === "register" ? { displayName: displayName.trim() } : {}),
-          deviceName: "WASL Mobile", deviceType: Platform.OS.toUpperCase()
-        }) }
-      );
-      await SecureStore.setItemAsync(SESSION_KEY, data.session.token, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
-      setToken(data.session.token);
-    } catch (e) { setError(e instanceof Error ? e.message : "فشل تسجيل الدخول"); }
-    finally { setBusy(false); }
-  }
-
-  async function openConversation(item: Conversation) {
-    setActive(item); setError("");
-    try {
-      await loadHistory(item);
-      if (readyRef.current) {
-        socketRef.current?.emit("conversation:join", { conversationId: item.id });
-        socketRef.current?.emit("message:read", { conversationId: item.id });
-      }
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذّر تحميل الرسائل"); }
-  }
-
-  async function startConversation() {
-    const normalized = targetId.trim().toUpperCase();
-    if (!normalized) return;
-    setBusy(true); setError("");
-    try {
-      await api("/conversations/direct", token, {
-        method: "POST", body: JSON.stringify({ targetWaslId: normalized })
-      });
-      const rows = await api<Conversation[]>("/conversations", token);
-      setConversations(rows);
-      const found = rows.find(row => row.peer?.waslId === normalized);
-      if (found) await openConversation(found);
-      setTargetId("");
-    } catch (e) { setError(e instanceof Error ? e.message : "تعذّر بدء المحادثة"); }
-    finally { setBusy(false); }
-  }
-
-  async function sendMessage() {
-    if (!active || !draft.trim()) return;
-    const body = draft.trim(); setDraft("");
-    try {
-      const message = await api<Message>(`/conversations/${active.id}/messages`, token, {
-        method: "POST", body: JSON.stringify({ body })
-      });
-      setMessages(current => current.some(item => item.id === message.id) ? current : [...current, message]);
-      await loadConversations();
-    } catch (e) {
-      setDraft(body);
-      setError(e instanceof Error ? e.message : "فشل إرسال الرسالة");
-    }
-  }
-
-  async function downloadAttachment(file: Attachment) {
-    if (!active) return;
-    try {
-      setBusy(true); setError("");
-      const safeName = file.originalName.split(/[\\\\/]/).pop()?.replace(/[\\u0000-\\u001f]/g, "_") || "wasl-file";
-      const target = `${FileSystem.cacheDirectory || ""}${safeName}`;
-      const result = await FileSystem.downloadAsync(
-        `${API}/conversations/${active.id}/attachments/${file.id}`,
-        target,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      if (result.status < 200 || result.status >= 300) throw new Error("تعذر تنزيل المرفق");
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(result.uri, { mimeType: file.mimeType, dialogTitle: file.originalName });
-      else setError("تم تنزيل الملف، لكن المشاركة غير متاحة على هذا الجهاز.");
-    } catch (e) { setError(e instanceof Error ? e.message : "فشل تنزيل الملف"); }
-    finally { setBusy(false); }
-  }
-
-  async function pickAndSendAttachment() {
-    if (!active || busy) return;
-    try {
-      const picked = await DocumentPicker.getDocumentAsync({ type: ["image/jpeg", "image/png", "image/webp", "application/pdf"], copyToCacheDirectory: true, multiple: false });
-      if (picked.canceled || !picked.assets?.[0]) return;
-      const file = picked.assets[0];
-      const form = new FormData();
-      form.append("file", { uri: file.uri, name: file.name, type: file.mimeType || "application/octet-stream" } as any);
-      setBusy(true); setError("");
-      const response = await fetch(`${API}/conversations/${active.id}/attachments`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.message || "تعذر رفع الملف");
-      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, { ...result.message, attachment: result.attachment }]);
-      await loadConversations();
-    } catch (e) { setError(e instanceof Error ? e.message : "فشل إرفاق الملف"); }
-    finally { setBusy(false); }
+  async function signedIn(next: string) {
+    await SecureStore.setItemAsync(SESSION_KEY, next, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+    setError(""); setToken(next);
   }
 
   async function logout() {
-    socketRef.current?.disconnect();
-    try {
-      await api("/sessions/current", token, { method: "DELETE" });
-    } catch {
-      // Always clear the local session, even when the API is unreachable.
-    } finally {
-      await SecureStore.deleteItemAsync(SESSION_KEY);
-      setToken(""); setMe(null); setActive(null); setMessages([]); setConversations([]);
-    }
+    // Always clear the local session, even when the API is unreachable.
+    await api("/sessions/current", token, { method: "DELETE" }).catch(() => undefined);
+    await clearSession();
   }
 
-  const title = active?.peer?.profile?.displayName || active?.peer?.waslId || "المحادثة";
+  function open(item: Conversation) {
+    activeId.current = item.id;
+    setConversations(current => current.map(row => row.id === item.id ? { ...row, unreadCount: 0 } : row));
+    setActive(item);
+  }
+
+  async function startChat(username: string) {
+    setStarting(true); setStartError("");
+    try {
+      const created = await api<{ id: string }>("/conversations/direct", token, { method: "POST", body: JSON.stringify({ username }) });
+      const rows = await api<Conversation[]>("/conversations", token);
+      setConversations(rows); setNewChat(false);
+      const found = rows.find(row => row.id === created.id);
+      if (found) open(found);
+    } catch (e) { setStartError(errorMessage(e, "تعذّر بدء المحادثة")); }
+    finally { setStarting(false); }
+  }
+
+  async function prefer(item: Conversation, change: ChatPreferences) {
+    try {
+      const result = await api<Partial<Conversation>>(`/conversations/${item.id}/preferences`, token, { method: "PATCH", body: JSON.stringify(change) });
+      setConversations(current => current.map(row => row.id === item.id ? { ...row, ...result } : row));
+    } catch (e) { notify(errorMessage(e, "تعذّر حفظ التغيير")); }
+  }
+
+  const placeCall = (conversationId: string, peer: CallPeer, video: boolean) => {
+    if (!ready) return notify("لا يوجد اتصال بالخادم الآن.");
+    setMinimized(false);
+    void engine.start(conversationId, peer, video);
+  };
+  const callActive = (video: boolean) => { if (active) placeCall(active.id, { name: personName(active.peer), username: active.peer?.username, avatarUrl: active.peer?.profile?.avatarUrl }, video); };
+  const updateProfile = (profile: Profile) => setMe(current => current && { ...current, profile });
+  const showNewChat = () => { setStartError(""); setNewChat(true); };
+
+  if (restoring || (token && !me)) return <Welcome error={error} onRetry={() => { setError(""); setAttempt(value => value + 1); }} onLogout={() => { void logout(); }} />;
+  if (!token || !me) return <AuthScreen onSignedIn={signedIn} />;
+  // The open chat follows its settings, which can change while it is open.
+  const chat = active && { ...active, ...conversations.find(item => item.id === active.id) };
+  const inCall = !!call && call.phase !== "ended";
+  if (!me.profile.username) return <ChooseUsernameScreen token={token} onProfile={updateProfile} onLogout={() => { void logout(); }} />;
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="light-content" backgroundColor="#080d12" />
-      {!token || !me ? (
-        <KeyboardAvoidingView style={styles.center} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          <View style={styles.authCard}>
-            <View style={styles.logo}><Text style={styles.logoText}>W</Text></View>
-            <Text style={styles.brand}>WASL<Text style={styles.dot}>.</Text></Text>
-            <Text style={styles.muted}>مساحتك الخاصة للتواصل</Text>
-            <View style={styles.tabs}>
-              <Pressable onPress={() => setMode("login")} style={[styles.tab, mode === "login" && styles.tabActive]}><Text style={styles.tabText}>دخول</Text></Pressable>
-              <Pressable onPress={() => setMode("register")} style={[styles.tab, mode === "register" && styles.tabActive]}><Text style={styles.tabText}>حساب جديد</Text></Pressable>
+    <View style={{ flex: 1 }}>
+      {call && minimized && !incoming && <CallStrip call={call} onOpen={() => setMinimized(false)} />}
+      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }}>
+        {visited.map(key => <View key={key} style={[StyleSheet.absoluteFill, key !== tab && { display: "none" }]}>{
+          key === "chats" ? <ChatsScreen me={me} token={token} conversations={conversations} online={ready} typing={typing} onOpen={open} onRefresh={refresh} onPrefer={(item, change) => { void prefer(item, change); }} onNewChat={showNewChat} onNotes={() => { void startChat(me.profile.username!); }} />
+            : key === "calls" ? <CallsScreen token={token} calls={calls} conversations={conversations} onCall={({ conversationId, peer }, video) => placeCall(conversationId, { name: personName(peer), username: peer.username, avatarUrl: peer.profile?.avatarUrl }, video)} />
+            : key === "reels" ? <ReelsScreen token={token} version={reelVersion} notify={notify} onOpen={setReel} onCreate={() => setReel("new")} />
+            : key === "status" ? <StatusScreen me={me} token={token} active={tab === "status"} notify={notify} />
+            : <MeScreen me={me} token={token} notify={notify} onOpen={setPage} onLogout={() => { void logout(); }} />
+        }</View>)}
+      </View>
+      <TabBar tab={tab} onTab={openTab} unread={conversations.filter(item => item.unreadCount && !item.archived).length} missed={calls.missed} />
+      {page && <Slide key={page}>{
+        page === "profile" ? <ProfileScreen me={me} token={token} notify={notify} onProfile={updateProfile} onBack={() => setPage(null)} />
+          : page === "reels" ? <View style={{ flex: 1 }}><Header title="مقاطعي" onBack={() => setPage(null)} /><ScrollView><PersonReels waslId={me.waslId} own token={token} version={reelVersion} notify={notify} onOpen={setReel} /></ScrollView></View>
+          : <SettingsPages first={page} me={me} token={token} notify={notify} onBack={() => setPage(null)} onDeleted={() => { void clearSession().then(() => notify("تم حذف حسابك.")); }} onChanged={() => { void refresh(); }} />
+      }</Slide>}
+      {chat && <Slide key={chat.id}><ChatScreen key={chatVersion} me={me} token={token} conversation={chat} socket={socket} ready={ready} inCall={inCall} onBack={closeChat} onProfile={() => { if (chat.peer) setContact(true); }} onCall={callActive} onChanged={() => { void loadConversations().catch(() => undefined); }} notify={notify} /></Slide>}
+      {chat?.peer && contact && <Slide><ContactScreen waslId={chat.peer.waslId} conversationId={chat.id} meId={me.id} token={token} notify={notify} onBack={() => setContact(false)} onCall={callActive} onBlocked={closeChat} onChanged={() => { void refresh(); }} onCleared={() => { setChatVersion(value => value + 1); void refresh(); }}
+        allLists={[...new Set(conversations.flatMap(item => item.lists ?? []))]} reelVersion={reelVersion} onReel={setReel} /></Slide>}
+      {reel === "new" ? <ReelEditor token={token} paused={!!call} notify={notify} onClose={closeReel} onPublished={() => { reelsChanged(); setReel(null); openTab("reels"); }} />
+        : reel && <ReelViewer viewing={reel} me={me} token={token} paused={!!call} notify={notify} onClose={closeReel} onChanged={reelsChanged} />}
+      <NewChatSheet me={me} open={newChat} busy={starting} error={startError} onClose={() => setNewChat(false)} onStart={username => { void startChat(username); }} />
+      </View>
+      {call && !minimized && <CallScreen call={call} other={secondCall} engine={engine} token={token} notify={notify} onMinimize={minimize} />}
+      {call && incoming && minimized && <IncomingBanner call={call} token={token} onOpen={() => setMinimized(false)} onDecline={() => engine.hangUp()} onAnswer={() => { setMinimized(false); void engine.accept(); }} />}
+      {minimized && secondCall?.phase === "incoming" && <IncomingBanner second call={secondCall} token={token} onDecline={() => engine.declineSecond()} onAnswer={() => setMinimized(false)} />}
+      {opening && <View style={styles.opening}><LogoStack size={110} /><T style={{ color: colors.muted }}>جارٍ فتح المكالمة…</T><ActivityIndicator color={colors.accent} /></View>}
+      <Lock busy={!!call || opening} />
+      {!!toast && <Pressable accessibilityLiveRegion="polite" onPress={() => setToast("")} style={[styles.toast, { bottom: active ? 80 : 96 }]}><T style={{ textAlign: "center" }}>{toast}</T></Pressable>}
+    </View>
+  );
+}
+
+/** Covers the app until the phone's owner confirms. A call stays reachable. */
+function Lock({ busy }: { busy: boolean }) {
+  const { lock } = usePrefs();
+  const [locked, setLocked] = useState(() => getPrefs().lock);
+  const left = useRef(0);
+  const asking = useRef(false);
+  const ask = useCallback(async () => {
+    if (asking.current) return;
+    asking.current = true;
+    try { if ((await LocalAuthentication.authenticateAsync({ promptMessage: "افتح وصل", cancelLabel: "إلغاء" })).success) setLocked(false); } catch { /* the button allows another try */ }
+    finally { asking.current = false; }
+  }, []);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "background") left.current = Date.now();
+      // Choosing a photo also leaves the app for a moment.
+      else if (state === "active" && left.current) { if (getPrefs().lock && Date.now() - left.current > 60_000) setLocked(true); left.current = 0; }
+    });
+    return () => subscription.remove();
+  }, []);
+  const show = lock && locked && !busy;
+  useEffect(() => { if (show) void ask(); }, [show, ask]);
+  if (!show) return null;
+  // A window of its own, so it also covers a status or a picker that was open.
+  return <Modal visible animationType="none" onRequestClose={() => BackHandler.exitApp()}><View style={styles.lock}><LogoStack size={120} /><T style={{ color: colors.muted }}>وصل مقفل</T><Button title="فتح" icon="finger-print" onPress={() => { void ask(); }} /></View></Modal>;
+}
+
+function Welcome({ error, onRetry, onLogout }: { error: string; onRetry: () => void; onLogout: () => void }) {
+  const { width } = useWindowDimensions();
+  return (
+    <View style={styles.welcome}>
+      <View style={styles.wave} pointerEvents="none"><Wave width={width} /></View>
+      <LogoStack size={150} />
+      {error ? <View style={{ alignSelf: "stretch", gap: 10, marginTop: 24 }}>
+        <T style={{ textAlign: "center", color: colors.muted }}>{error}</T>
+        <Button title="إعادة المحاولة" onPress={onRetry} />
+        <Button title="تسجيل الخروج" outline onPress={onLogout} />
+      </View> : <>
+        <T style={styles.slogan}>{"تواصل أكثر\nبذكاء وأمان"}</T>
+        <ActivityIndicator color={colors.accent} style={{ marginTop: 24 }} />
+      </>}
+    </View>
+  );
+}
+
+const TABS: { key: Tab; label: string; icon: IconName; selected: IconName }[] = [
+  { key: "chats", label: "الدردشات", icon: "chatbubble-ellipses-outline", selected: "chatbubble-ellipses" },
+  { key: "calls", label: "المكالمات", icon: "call-outline", selected: "call" },
+  { key: "reels", label: "الريلز", icon: "film-outline", selected: "film" },
+  { key: "status", label: "الحالة", icon: "aperture-outline", selected: "aperture" },
+  { key: "profile", label: "حسابي", icon: "person-outline", selected: "person" },
+];
+
+function TabBar({ tab, onTab, unread, missed }: { tab: Tab; onTab: (tab: Tab) => void; unread: number; missed: number }) {
+  return (
+    <View style={styles.tabs}>
+      {TABS.map(({ key, label, icon, selected }) => {
+        const on = tab === key;
+        const badge = key === "chats" ? unread : key === "calls" ? missed : 0;
+        return (
+          <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={badge ? `${label}، ${badge} جديدة` : label} onPress={() => onTab(key)} style={styles.tab}>
+            <View style={styles.pill}>
+              {on && <View style={styles.pillOn} />}
+              <Ionicons name={on ? selected : icon} size={22} color={on ? colors.accent : colors.text} />
+              {badge > 0 && <View style={[styles.badge, key === "calls" && { backgroundColor: colors.danger }]}><T style={[styles.badgeText, key === "calls" && { color: "#fff" }]}>{badge > 99 ? "99+" : badge}</T></View>}
             </View>
-            <ScrollView keyboardShouldPersistTaps="handled">
-              {mode === "register" && <TextInput value={displayName} onChangeText={setDisplayName} placeholder="الاسم الظاهر" placeholderTextColor="#71858e" style={styles.input} />}
-              <TextInput value={email} onChangeText={setEmail} placeholder="البريد الإلكتروني" placeholderTextColor="#71858e" autoCapitalize="none" keyboardType="email-address" style={styles.input} />
-              <TextInput value={password} onChangeText={setPassword} placeholder="كلمة المرور (10 أحرف على الأقل)" placeholderTextColor="#71858e" secureTextEntry style={styles.input} />
-              {!!error && <Text style={styles.error}>{error}</Text>}
-              <Pressable disabled={busy} onPress={authenticate} style={styles.primary}>
-                {busy ? <ActivityIndicator color="#05201f" /> : <Text style={styles.primaryText}>{mode === "login" ? "دخول إلى WASL" : "إنشاء حساب WASL"}</Text>}
-              </Pressable>
-            </ScrollView>
-            <Text style={styles.tiny}>يتم حفظ جلسة الدخول على هذا الجهاز.</Text>
-          </View>
-        </KeyboardAvoidingView>
-      ) : (
-        <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          <View style={styles.header}>
-            <View style={styles.brandRow}><View style={styles.smallLogo}><Text style={styles.logoTextSmall}>W</Text></View><Text style={styles.headerBrand}>WASL<Text style={styles.dot}>.</Text></Text></View>
-            <Text style={styles.connection}>{socketState}</Text>
-            <Pressable onPress={logout}><Text style={styles.logout}>خروج</Text></Pressable>
-          </View>
-          {!active ? (
-            <View style={styles.listScreen}>
-              <Text style={styles.heading}>أهلاً {me.profile?.displayName || "بك"}</Text>
-              <View style={styles.idCard}>
-                <Text style={styles.mutedSmall}>معرّف WASL الخاص بك</Text>
-                <Text selectable style={styles.waslId}>{me.waslId}</Text>
-              </View>
-              <View style={styles.newChat}>
-                <TextInput value={targetId} onChangeText={setTargetId} placeholder="أدخل WASL ID لبدء محادثة" placeholderTextColor="#71858e" autoCapitalize="characters" style={[styles.input, styles.flexInput]} />
-                <Pressable onPress={startConversation} disabled={busy} style={styles.addButton}><Text style={styles.addText}>+</Text></Pressable>
-              </View>
-              <Pressable style={styles.safetyToggle} onPress={() => setSafetyOpen(value => !value)}><Text style={styles.safetyText}>{safetyOpen ? "إغلاق الخصوصية والأمان" : "الخصوصية والأمان"}</Text></Pressable>
-              {safetyOpen && <View style={styles.safetyPanel}>
-                <Text style={styles.sectionTitle}>آخر ظهور: {privacy.lastSeenVisibility === "EVERYONE" ? "الجميع" : privacy.lastSeenVisibility === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text>
-                <View style={styles.privacyChoices}>{(["EVERYONE", "CONTACTS", "NOBODY"] as const).map(value => <Pressable key={value} onPress={() => savePrivacy({ lastSeenVisibility: value })}><Text style={styles.safetyText}>{value === "EVERYONE" ? "الجميع" : value === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text></Pressable>)}</View>
-                <Text style={styles.sectionTitle}>الصورة الشخصية: {privacy.profileVisibility === "EVERYONE" ? "الجميع" : privacy.profileVisibility === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text>
-                <View style={styles.privacyChoices}>{(["EVERYONE", "CONTACTS", "NOBODY"] as const).map(value => <Pressable key={value} onPress={() => savePrivacy({ profileVisibility: value })}><Text style={styles.safetyText}>{value === "EVERYONE" ? "الجميع" : value === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text></Pressable>)}</View>
-                <Text style={styles.sectionTitle}>النبذة الشخصية: {privacy.aboutVisibility === "EVERYONE" ? "الجميع" : privacy.aboutVisibility === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text>
-                <View style={styles.privacyChoices}>{(["EVERYONE", "CONTACTS", "NOBODY"] as const).map(value => <Pressable key={value} onPress={() => savePrivacy({ aboutVisibility: value })}><Text style={styles.safetyText}>{value === "EVERYONE" ? "الجميع" : value === "CONTACTS" ? "جهات الاتصال" : "لا أحد"}</Text></Pressable>)}</View>
-                <View style={styles.privacySwitch}><Text style={styles.safetyText}>مؤشرات القراءة</Text><Switch value={privacy.readReceipts} onValueChange={value => savePrivacy({ readReceipts: value })} /></View>
-                <Text style={styles.sectionTitle}>الأجهزة والجلسات النشطة</Text>
-                {deviceSessions.map(item => <View key={item.id} style={styles.blockedRow}>
-                  <View style={{ flex: 1 }}><Text style={styles.preview}>{item.deviceName || item.deviceType || "جهاز غير معروف"}{item.isCurrent ? " · هذا الجهاز" : ""}</Text><Text style={styles.tiny}>آخر نشاط: {new Date(item.lastSeenAt).toLocaleString("ar")}</Text></View>
-                  {!item.isCurrent && <Pressable onPress={() => revokeDeviceSession(item.id)}><Text style={styles.logout}>إنهاء</Text></Pressable>}
-                </View>)}
-                <Text style={styles.sectionTitle}>المحظورون</Text>
-                {blockedUsers.map(item => <View key={item.blocked.waslId} style={styles.blockedRow}><Text style={styles.preview}>{item.blocked.profile?.displayName || item.blocked.waslId}</Text><Pressable onPress={async () => { await api("/safety/blocks/" + item.blocked.waslId, token, { method: "DELETE" }); await loadSafety(); }}><Text style={styles.safetyText}>إلغاء الحظر</Text></Pressable></View>)}
-                {!blockedUsers.length && <Text style={styles.preview}>لا يوجد محظورون.</Text>}
-              </View>}
-              <Text style={styles.sectionTitle}>المحادثات</Text>
-              <FlatList
-                data={conversations}
-                keyExtractor={item => item.id}
-                contentContainerStyle={styles.conversationList}
-                ListEmptyComponent={<Text style={styles.empty}>ما عندك محادثات لسه. ابدأ باستخدام WASL ID.</Text>}
-                renderItem={({ item }) => (
-                  <Pressable onPress={() => openConversation(item)} style={styles.conversation}>
-                    <View style={styles.avatar}><Text style={styles.avatarText}>{(item.peer?.profile?.displayName || item.peer?.waslId || "W").slice(0,1)}</Text></View>
-                    <View style={styles.conversationBody}>
-                      <Text style={styles.conversationName}>{item.peer?.profile?.displayName || item.peer?.waslId || "محادثة"}</Text>
-                      <Text numberOfLines={1} style={styles.preview}>{item.lastMessage?.body || "ابدأ المحادثة الآن"}</Text>
-                    </View>
-                  </Pressable>
-                )}
-              />
-            </View>
-          ) : (
-            <>
-              <View style={styles.chatHeader}>
-                <Pressable onPress={() => setActive(null)}><Text style={styles.back}>رجوع</Text></Pressable>
-                <View style={styles.chatTitle}><Text style={styles.conversationName}>{title}</Text><Text style={styles.preview}>{active.peer?.waslId}</Text></View><Pressable onPress={reportActiveUser}><Text style={styles.safetyText}>إبلاغ</Text></Pressable><Pressable onPress={blockActiveUser}><Text style={styles.logout}>حظر</Text></Pressable>
-              </View>
-              <FlatList
-                style={styles.messages}
-                contentContainerStyle={styles.messageContent}
-                data={messages}
-                keyExtractor={item => item.id}
-                renderItem={({ item }) => (
-                  <View style={[styles.messageRow, item.senderId === me.id ? styles.mine : styles.theirs]}>
-                    <View style={[styles.bubble, item.senderId === me.id ? styles.mineBubble : styles.theirBubble]}>
-                      {item.body !== "[attachment]" && <Text style={styles.messageText}>{item.body}</Text>}
-                      {(item.attachments || (item.attachment ? [item.attachment] : [])).map(file => <Pressable key={file.id} disabled={busy} onPress={() => downloadAttachment(file)}><Text style={styles.attachmentText}>📎 {file.originalName} · {(file.size / 1024).toFixed(1)} KB · تنزيل</Text></Pressable>)}
-                      <Text style={styles.messageTime}>{new Date(item.createdAt).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" })}</Text>
-                    </View>
-                  </View>
-                )}
-                ListEmptyComponent={<Text style={styles.empty}>ابدأ أول محادثة بينكما.</Text>}
-              />
-              <View style={styles.composer}>
-                <Pressable onPress={pickAndSendAttachment} disabled={busy} style={styles.attachButton}><Text style={styles.sendText}>📎</Text></Pressable>
-                <TextInput value={draft} onChangeText={setDraft} placeholder="اكتب رسالتك..." placeholderTextColor="#71858e" style={[styles.input, styles.flexInput]} multiline />
-                <Pressable onPress={sendMessage} disabled={!draft.trim()} style={styles.sendButton}><Text style={styles.sendText}>إرسال</Text></Pressable>
-              </View>
-            </>
-          )}
-          {!!error && <Pressable style={styles.errorToast} onPress={() => setError("")}><Text style={styles.errorToastText}>{error} ×</Text></Pressable>}
-        </KeyboardAvoidingView>
-      )}
-    </SafeAreaView>
+            <T style={{ fontSize: 11, lineHeight: 18, textAlign: "center", color: on ? colors.accent : colors.text, fontFamily: on ? fonts.bold : fonts.regular }}>{label}</T>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#080d12" },
-  center: { flex: 1, justifyContent: "center", padding: 20 },
-  authCard: { maxHeight: "90%", padding: 25, borderRadius: 24, borderWidth: 1, borderColor: "#243b44", backgroundColor: "#0d171f" },
-  logo: { width: 62, height: 62, borderRadius: 20, alignSelf: "center", alignItems: "center", justifyContent: "center", backgroundColor: "#25dfcf", marginBottom: 12 },
-  logoText: { color: "#05201f", fontSize: 36, fontWeight: "900" },
-  brand: { color: "#edf7f8", fontSize: 28, fontWeight: "900", letterSpacing: 5, textAlign: "center" },
-  dot: { color: "#25dfcf" },
-  muted: { color: "#82949e", textAlign: "center", marginTop: 7, marginBottom: 20 },
-  tabs: { flexDirection: "row", backgroundColor: "#091117", padding: 4, borderRadius: 11, marginBottom: 15 },
-  tab: { flex: 1, padding: 11, alignItems: "center", borderRadius: 8 },
-  tabActive: { backgroundColor: "#1b3038" },
-  tabText: { color: "#edf7f8", fontWeight: "700" },
-  input: { backgroundColor: "#091219", borderWidth: 1, borderColor: "#263943", borderRadius: 11, paddingHorizontal: 13, paddingVertical: 13, color: "#edf7f8", marginBottom: 11, textAlign: "right" },
-  primary: { backgroundColor: "#25dfcf", padding: 14, borderRadius: 11, alignItems: "center", marginTop: 4 },
-  primaryText: { color: "#05201f", fontWeight: "800" },
-  tiny: { color: "#71858e", fontSize: 11, textAlign: "center", marginTop: 16 },
-  error: { color: "#ff8888", marginBottom: 10, textAlign: "right" },
-  screen: { flex: 1 },
-  header: { height: 58, paddingHorizontal: 15, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomWidth: 1, borderBottomColor: "#1d2b35" },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  smallLogo: { width: 30, height: 30, borderRadius: 10, backgroundColor: "#25dfcf", alignItems: "center", justifyContent: "center" },
-  logoTextSmall: { color: "#05201f", fontWeight: "900", fontSize: 18 },
-  headerBrand: { color: "#edf7f8", fontWeight: "900", letterSpacing: 2 },
-  connection: { color: "#82949e", fontSize: 11 },
-  logout: { color: "#25dfcf", fontSize: 12 },
-  listScreen: { flex: 1, padding: 16 },
-  heading: { color: "#edf7f8", fontSize: 22, fontWeight: "800", marginBottom: 14, textAlign: "right" },
-  idCard: { backgroundColor: "#101f27", borderWidth: 1, borderColor: "#1b3940", borderRadius: 13, padding: 14, marginBottom: 14 },
-  mutedSmall: { color: "#82949e", fontSize: 11, textAlign: "right" },
-  waslId: { color: "#25dfcf", fontWeight: "800", fontSize: 16, marginTop: 5, textAlign: "right" },
-  newChat: { flexDirection: "row", gap: 8, alignItems: "center" },
-  flexInput: { flex: 1, marginBottom: 0 },
-  addButton: { width: 48, height: 48, backgroundColor: "#25dfcf", borderRadius: 11, alignItems: "center", justifyContent: "center" },
-  addText: { color: "#05201f", fontSize: 27, fontWeight: "700" },
-  sectionTitle: { color: "#edf7f8", fontSize: 17, fontWeight: "700", textAlign: "right", marginTop: 20, marginBottom: 8 },
-  safetyToggle: { padding: 12, borderWidth: 1, borderColor: "#24545a", borderRadius: 10, marginTop: 14 },
-  safetyPanel: { padding: 12, marginTop: 8, borderRadius: 12, backgroundColor: "#101f27", gap: 8 },
-  safetyText: { color: "#25dfcf", fontSize: 12, fontWeight: "700" },
-  privacyChoices: { flexDirection: "row", justifyContent: "space-around", paddingVertical: 5 },
-  privacySwitch: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  blockedRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 },
-  conversationList: { paddingBottom: 25 },
-  conversation: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: "#17242c" },
-  avatar: { width: 42, height: 42, borderRadius: 14, backgroundColor: "#1d5e61", alignItems: "center", justifyContent: "center" },
-  avatarText: { color: "#9ffff5", fontWeight: "800", fontSize: 17 },
-  conversationBody: { flex: 1, gap: 4 },
-  conversationName: { color: "#edf7f8", fontWeight: "700", textAlign: "right" },
-  preview: { color: "#82949e", fontSize: 11, textAlign: "right" },
-  empty: { color: "#82949e", textAlign: "center", padding: 25, lineHeight: 23 },
-  chatHeader: { height: 62, paddingHorizontal: 15, flexDirection: "row", alignItems: "center", gap: 16, borderBottomWidth: 1, borderBottomColor: "#1d2b35" },
-  back: { color: "#25dfcf", fontWeight: "700" },
-  chatTitle: { flex: 1 },
-  messages: { flex: 1 },
-  messageContent: { padding: 15, gap: 12, flexGrow: 1, justifyContent: "flex-end" },
-  messageRow: { flexDirection: "row" },
-  mine: { justifyContent: "flex-end" },
-  theirs: { justifyContent: "flex-start" },
-  bubble: { maxWidth: "85%", padding: 12, borderRadius: 15 },
-  mineBubble: { backgroundColor: "#10413f", borderWidth: 1, borderColor: "#17635e" },
-  theirBubble: { backgroundColor: "#14232c", borderWidth: 1, borderColor: "#243943" },
-  messageText: { color: "#edf7f8", fontSize: 14, lineHeight: 22, textAlign: "right" },
-  messageTime: { color: "#88a7a7", fontSize: 9, marginTop: 5, textAlign: "left" },
-  composer: { flexDirection: "row", gap: 9, padding: 12, borderTopWidth: 1, borderTopColor: "#1d2b35" },
-  attachButton: { width: 44, borderWidth: 1, borderColor: "#28515a", borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: "#10252c" },
-  attachmentText: { color: "#8ffff1", fontSize: 12, textAlign: "right", marginVertical: 4 },
-  sendButton: { backgroundColor: "#25dfcf", borderRadius: 11, paddingHorizontal: 15, justifyContent: "center" },
-  sendText: { color: "#05201f", fontWeight: "800" },
-  errorToast: { margin: 10, padding: 10, backgroundColor: "#421f25", borderRadius: 9 },
-  errorToastText: { color: "#ffdce0", textAlign: "right", fontSize: 12 }
+  safe: { flex: 1, backgroundColor: colors.background },
+  welcome: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28 },
+  slogan: { fontFamily: fonts.medium, fontSize: 20, lineHeight: 34, textAlign: "center", marginTop: 18 },
+  wave: { position: "absolute", bottom: 0, left: 0, right: 0 },
+  tabs: { height: 70, flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.background },
+  tab: { flex: 1, height: "100%", alignItems: "center", justifyContent: "center" },
+  pill: { width: 58, height: 31, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  pillOn: { ...StyleSheet.absoluteFillObject, borderRadius: 16, backgroundColor: colors.accentDark },
+  badge: { position: "absolute", top: -3, start: 5, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent },
+  badgeText: { fontSize: 10, lineHeight: 15, fontFamily: fonts.bold, color: colors.onAccent, textAlign: "center" },
+  opening: { ...StyleSheet.absoluteFillObject, zIndex: 58, elevation: 58, alignItems: "center", justifyContent: "center", gap: 16, backgroundColor: colors.background },
+  lock: { flex: 1, alignItems: "center", justifyContent: "center", gap: 22, backgroundColor: colors.background },
+  toast: { zIndex: 60, elevation: 60, position: "absolute", start: 16, end: 16, padding: 12, borderRadius: 14, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.accentDark },
 });

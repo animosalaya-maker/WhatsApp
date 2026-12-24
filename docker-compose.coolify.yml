@@ -1,0 +1,131 @@
+# WASL as its own Coolify project on the shared server.
+# No fixed container names. Only the call relay (wasl-turn) publishes ports, because calls are UDP and cannot pass the web proxy.
+# Coolify's proxy provides HTTPS. Coolify generates the passwords; they are never in Git.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  wasl-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: wasl
+      POSTGRES_USER: wasl
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_WASLDB}
+    volumes: ["wasl-postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wasl -d wasl"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+    logging: *logging
+
+  wasl-migrate:
+    build: { context: ., dockerfile: deploy/api.Dockerfile, target: migrate }
+    environment:
+      DATABASE_URL: postgresql://wasl:${SERVICE_PASSWORD_WASLDB}@wasl-db:5432/wasl?schema=public
+    depends_on: { wasl-db: { condition: service_healthy } }
+    restart: "no"
+    mem_limit: 512m
+    logging: *logging
+
+  # The media volume can be created by the backup container, and then belongs to root.
+  wasl-media-owner:
+    build: { context: ., dockerfile: deploy/api.Dockerfile, target: migrate }
+    user: root
+    command: ["chown", "-R", "node:node", "/var/lib/wasl/media", "/var/lib/wasl/reels"]
+    network_mode: none
+    volumes: ["wasl-media:/var/lib/wasl/media", "wasl-reels:/var/lib/wasl/reels"]
+    restart: "no"
+    mem_limit: 64m
+    logging: *logging
+
+  wasl-api:
+    build: { context: ., dockerfile: deploy/api.Dockerfile, target: runtime }
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: postgresql://wasl:${SERVICE_PASSWORD_WASLDB}@wasl-db:5432/wasl?schema=public
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # OAuth web client ID (public, not a secret). Empty turns Google sign-in off.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      # WASL IDs, separated by commas, of the people who may grant the blue badge.
+      OWNER_WASL_IDS: ${OWNER_WASL_IDS:-}
+      # This server's public identity address, which the Firebase project trusts. Empty turns notifications off.
+      PUSH_ISSUER: ${PUSH_ISSUER-https://wasl-api.alaya.business/api/identity}
+      TRUST_PROXY_HOPS: "1"
+      TURN_HOST: ${TURN_HOST:?public IPv4 address of this server}
+      TURN_SECRET: ${SERVICE_PASSWORD_WASLTURN}
+    expose: ["4000"]
+    # Reels have their own volume because daily copies of all videos would fill the shared disk.
+    volumes: ["wasl-media:/var/lib/wasl/media", "wasl-reels:/var/lib/wasl/reels"]
+    depends_on:
+      wasl-db: { condition: service_healthy }
+      wasl-migrate: { condition: service_completed_successfully }
+      wasl-media-owner: { condition: service_completed_successfully }
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 512m
+    logging: *logging
+
+  # Relays calls between phones whose networks do not allow a direct connection.
+  wasl-turn:
+    image: coturn/coturn:4.6-alpine
+    restart: unless-stopped
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      # Directly on the server's public address: behind Docker's address translation the relay cannot
+      # reach itself, and a call where both people need it would have no sound.
+      - --listening-ip=${TURN_HOST}
+      - --relay-ip=${TURN_HOST}
+      - --no-tcp-relay
+      - --min-port=49160
+      - --max-port=49219
+      - --use-auth-secret
+      - --static-auth-secret=${SERVICE_PASSWORD_WASLTURN}
+      - --realm=wasl
+      - --fingerprint
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --no-multicast-peers
+      - --user-quota=12
+      - --total-quota=60
+      # The relay must never reach this server's private networks or other projects.
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=::1
+      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    network_mode: host
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *logging
+
+  wasl-backup:
+    build: { context: deploy/backup }
+    restart: unless-stopped
+    environment:
+      PGHOST: wasl-db
+      PGUSER: wasl
+      PGDATABASE: wasl
+      PGPASSWORD: ${SERVICE_PASSWORD_WASLDB}
+    volumes: ["wasl-media:/media", "wasl-backups:/backups"]
+    depends_on: { wasl-api: { condition: service_healthy } }
+    mem_limit: 256m
+    logging: *logging
+
+volumes:
+  wasl-postgres:
+  wasl-media:
+  wasl-reels:
+  wasl-backups:

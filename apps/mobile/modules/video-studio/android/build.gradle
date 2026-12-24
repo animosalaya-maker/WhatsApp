@@ -1,0 +1,34 @@
+apply plugin: 'com.android.library'
+
+group = 'com.wasl.studio'
+version = '1.0.0'
+
+def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
+apply from: expoModulesCorePlugin
+applyKotlinExpoModulesCorePlugin()
+useCoreDependencies()
+
+def fromRoot = { name, fallback -> rootProject.ext.has(name) ? rootProject.ext.get(name) : fallback }
+
+android {
+  namespace "com.wasl.studio"
+  compileSdkVersion fromRoot("compileSdkVersion", 35)
+  defaultConfig {
+    minSdkVersion fromRoot("minSdkVersion", 24)
+    targetSdkVersion fromRoot("targetSdkVersion", 34)
+    testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+  }
+}
+
+// All parts must have the same version. 1.5.1 is the newest line that matches this app's Kotlin and SDK.
+def media3 = "1.5.1"
+
+dependencies {
+  compileOnly "com.facebook.react:react-android"
+  implementation "androidx.media3:media3-exoplayer:$media3"
+  implementation "androidx.media3:media3-effect:$media3"
+  implementation "androidx.media3:media3-transformer:$media3"
+  androidTestImplementation "com.facebook.react:react-android"
+  androidTestImplementation "androidx.test:runner:1.5.2"
+  androidTestImplementation "androidx.test.ext:junit:1.1.5"
+}

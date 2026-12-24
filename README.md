@@ -26,4 +26,4 @@ Set `NEXT_PUBLIC_API_URL` to the public API origin when the web client is hosted
 Never commit real credentials or session tokens.
 
 ## Hosting
-Production is intended for the existing Hetzner server, managed through Coolify. Core services are self-hosted; no paid external SaaS is required for the initial API foundation. Configure a persistent Coolify volume mounted at `/var/lib/wasl/media` and set `MEDIA_STORAGE_DIR=/var/lib/wasl/media` on the API service before accepting uploads. Apply Prisma migrations during deployment. This repository change does not itself deploy or modify the Hetzner server.
+Production runs as a separate Coolify project on the existing Hetzner server. See `docs/DEPLOYMENT.md`.

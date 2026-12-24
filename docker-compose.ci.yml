@@ -1,0 +1,6 @@
+# CI only: exposes the API on loopback for the end-to-end test.
+services:
+  wasl-api:
+    ports: ["127.0.0.1:4000:4000"]
+    # Not trusted by the real project, so nothing can be sent from here.
+    environment: { PUSH_ISSUER: "https://ci.invalid/api/identity" }

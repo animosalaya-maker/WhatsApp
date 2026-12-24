@@ -2,19 +2,69 @@
   "expo": {
     "name": "WASL",
     "slug": "wasl",
-    "version": "0.1.0",
+    "version": "0.7.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "splash": {
-      "backgroundColor": "#080d12"
-    },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.wasl.app"
+      "bundleIdentifier": "com.wasl.app",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "يستخدم وصل الميكروفون لتسجيل الرسائل الصوتية والفيديو.",
+        "NSCameraUsageDescription": "يستخدم وصل الكاميرا لالتقاط الصور وإرسالها.",
+        "NSPhotoLibraryUsageDescription": "يستخدم وصل الصور التي تختارها لإرسالها.",
+        "NSFaceIDUsageDescription": "يستخدم وصل بصمة الوجه لفتح قفل التطبيق."
+      }
     },
     "android": {
       "package": "com.wasl.app",
-      "softwareKeyboardLayoutMode": "pan"
+      "softwareKeyboardLayoutMode": "pan",
+      "versionCode": 13,
+      "allowBackup": false,
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.WAKE_LOCK",
+        "android.permission.VIBRATE",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_CONNECT"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#030709"
+      }
+    },
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#030709",
+    "plugins": [
+      "expo-localization",
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#030709",
+          "image": "./assets/splash.png",
+          "imageWidth": 200
+        }
+      ],
+      "./plugins/with-screen-share",
+      "./plugins/with-rtl"
+    ],
+    "extra": {
+      "supportsRTL": true,
+      "forcesRTL": true
+    },
+    "androidNavigationBar": {
+      "backgroundColor": "#030709",
+      "barStyle": "light-content"
     }
   }
 }
