@@ -84,6 +84,8 @@ try:
     tap("كلمة المرور (10"); adb("shell", "input", "text", password); back()
     tap("دخول", exact=True)
     wait("WASL Check B", 40); shot("chats")
+    x1, _, x2, _ = map(int, re.findall(r"\d+", wait("الدردشات").get("bounds")))
+    if x1 < 540: raise SystemExit("FAILED: the first start is laid out from the left")
     tap("WASL Check B"); wait("Hello from B"); shot("chat")
     tap("فتح الملف الشخصي"); wait(f"checkb_{tag}"); shot("contact"); back(); wait("Hello from B"); back()
     for tab, text in (("المكالمات", "لا توجد مكالمات بعد"), ("الريلز", "ريلز WASL"), ("الحالة", "حالتي"), ("حسابي", "تعديل الملف الشخصي")):

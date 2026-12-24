@@ -298,7 +298,8 @@ function TabBar({ tab, onTab, unread, missed }: { tab: Tab; onTab: (tab: Tab) =>
         const badge = key === "chats" ? unread : key === "calls" ? missed : 0;
         return (
           <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={badge ? `${label}، ${badge} جديدة` : label} onPress={() => onTab(key)} style={styles.tab}>
-            <View style={[styles.pill, on && { backgroundColor: colors.accentDark }]}>
+            <View style={styles.pill}>
+              {on && <View style={styles.pillOn} />}
               <Ionicons name={on ? selected : icon} size={22} color={on ? colors.accent : colors.text} />
               {badge > 0 && <View style={[styles.badge, key === "calls" && { backgroundColor: colors.danger }]}><T style={[styles.badgeText, key === "calls" && { color: "#fff" }]}>{badge > 99 ? "99+" : badge}</T></View>}
             </View>
@@ -318,6 +319,7 @@ const styles = StyleSheet.create({
   tabs: { height: 70, flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.background },
   tab: { flex: 1, height: "100%", alignItems: "center", justifyContent: "center" },
   pill: { width: 58, height: 31, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  pillOn: { ...StyleSheet.absoluteFillObject, borderRadius: 16, backgroundColor: colors.accentDark },
   badge: { position: "absolute", top: -3, start: 5, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent },
   badgeText: { fontSize: 10, lineHeight: 15, fontFamily: fonts.bold, color: colors.onAccent, textAlign: "center" },
   lock: { flex: 1, alignItems: "center", justifyContent: "center", gap: 22, backgroundColor: colors.background },

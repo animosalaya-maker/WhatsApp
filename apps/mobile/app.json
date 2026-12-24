@@ -2,7 +2,7 @@
   "expo": {
     "name": "WASL",
     "slug": "wasl",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "ios": {
@@ -18,7 +18,7 @@
     "android": {
       "package": "com.wasl.app",
       "softwareKeyboardLayoutMode": "pan",
-      "versionCode": 10,
+      "versionCode": 11,
       "allowBackup": false,
       "permissions": [
         "android.permission.INTERNET",
@@ -55,7 +55,8 @@
           "imageWidth": 200
         }
       ],
-      "./plugins/with-screen-share"
+      "./plugins/with-screen-share",
+      "./plugins/with-rtl"
     ],
     "extra": {
       "supportsRTL": true,
