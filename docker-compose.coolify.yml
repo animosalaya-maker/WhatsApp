@@ -53,6 +53,8 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       # WASL IDs, separated by commas, of the people who may grant the blue badge.
       OWNER_WASL_IDS: ${OWNER_WASL_IDS:-}
+      # This server's public identity address, which the Firebase project trusts. Empty turns notifications off.
+      PUSH_ISSUER: ${PUSH_ISSUER-https://wasl-api.alaya.business/api/identity}
       TRUST_PROXY_HOPS: "1"
       TURN_HOST: ${TURN_HOST:?public IPv4 address of this server}
       TURN_SECRET: ${SERVICE_PASSWORD_WASLTURN}

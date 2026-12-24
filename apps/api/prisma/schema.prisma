@@ -104,10 +104,22 @@ model Session {
   lastSeenAt  DateTime      @default(now()) @map("last_seen_at")
   expiresAt   DateTime      @map("expires_at")
   revokedAt   DateTime?     @map("revoked_at")
+  // Where this device receives notifications, and the key that opens them.
+  pushToken   String?       @map("push_token")
+  pushKey     String?       @map("push_key")
   user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt   DateTime      @default(now()) @map("created_at")
   @@index([userId, status])
+  @@index([pushToken])
   @@map("sessions")
+}
+
+/// The key this server signs with when it introduces itself to Google.
+model ServerIdentity {
+  id         String   @id
+  privateKey String   @map("private_key")
+  createdAt  DateTime @default(now()) @map("created_at")
+  @@map("server_identity")
 }
 
 model Conversation {

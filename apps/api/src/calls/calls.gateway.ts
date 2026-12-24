@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, NotFoundException, Param, Post, UseGuards } from "@nestjs/common";
 import { ConnectedSocket, MessageBody, OnGatewayDisconnect, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from "@nestjs/websockets";
 import { Server, Socket } from "socket.io";
 import { CurrentSession, WaslSession } from "../auth/current-session.decorator";
@@ -83,5 +83,18 @@ export class CallsController {
   @Get()
   history(@CurrentSession() session: WaslSession) {
     return this.calls.history(session.userId);
+  }
+}
+
+/** No session here: the one-time key inside the notification proves which phone is asking. */
+@Controller("call-notice")
+export class CallNoticeController {
+  constructor(private readonly calls: CallsService) {}
+
+  @Post(":id")
+  async act(@Param("id") id: string, @Body() body: { key?: unknown; action?: unknown }) {
+    const result = await this.calls.fromNotification(id, body?.key, body?.action);
+    if (!result.ok) throw new NotFoundException("This call is over.");
+    return result;
   }
 }

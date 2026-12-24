@@ -345,6 +345,23 @@ test("WASL API end to end", async (t) => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal((await send(a2, "call:start", { conversationId: chat })).code, "OFFLINE");
     assert.equal((await call("/calls", { token: bob.token })).data[0].outcome, "MISSED");
+
+    // With notifications registered the call goes out, and shows "ringing" only when the phone says so.
+    assert.equal((await call("/push/token", { method: "POST", token: bob.token, body: { token: "short" } })).status, 400);
+    assert.equal(Buffer.from((await call("/push/token", { method: "POST", token: bob.token, body: { token: "test-device-token-0123456789" } })).data.key, "base64").length, 32);
+    const asleep = await send(a2, "call:start", { conversationId: chat, video: false });
+    assert.deepEqual([asleep.ok, asleep.ringing], [true, false], JSON.stringify(asleep));
+    assert.equal((await call(`/call-notice/${asleep.callId}`, { method: "POST", body: { key: "0".repeat(48), action: "decline" } })).status, 404);
+    // Opening the app from the notification finds the call.
+    const woken = connect(bob.token);
+    sockets.push(woken);
+    await next(woken, "messaging:ready");
+    assert.equal((await send(woken, "call:sync", {})).incoming.callId, asleep.callId);
+    await send(a2, "call:end", { callId: asleep.callId });
+    const identity = (await call("/identity/.well-known/openid-configuration")).data;
+    assert.equal(identity.jwks_uri, `${identity.issuer}/jwks`);
+    const [key] = (await call("/identity/jwks")).data.keys;
+    assert.deepEqual([key.kty, key.alg, key.d, key.p], ["RSA", "RS256", undefined, undefined]);
   });
 
   await t.test("chat tools: library, search, saved messages, lists, disappearing and clearing", async () => {

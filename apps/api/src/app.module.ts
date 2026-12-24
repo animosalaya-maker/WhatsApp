@@ -10,12 +10,14 @@ import { SessionsModule } from "./sessions/sessions.module";
 import { MessagingModule } from "./messaging/messaging.module";
 import { CallsModule } from "./calls/calls.module";
 import { PeopleModule } from "./people/people.module";
+import { PushModule } from "./push/push.module";
 import { ReelsModule } from "./reels/reels.module";
 
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ name: "default", ttl: 60_000, limit: 120 }]),
     PrismaModule,
+    PushModule,
     AuthModule,
     AccountModule,
     ProfileModule,

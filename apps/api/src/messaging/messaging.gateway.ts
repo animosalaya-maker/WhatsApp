@@ -8,10 +8,11 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from "@nestjs/websockets";
-import { Logger } from "@nestjs/common";
+import { Logger, Optional } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { Server, Socket } from "socket.io";
 import { PrismaService } from "../prisma/prisma.service";
+import { PushService } from "../push/push.service";
 
 type SocketSession = { id: string; userId: string };
 type RateWindow = { startedAt: number; count: number };
@@ -36,7 +37,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
   @WebSocketServer() server!: Server;
   private readonly logger = new Logger(MessagingGateway.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, @Optional() private readonly push?: PushService) {}
 
   afterInit() {
     this.logger.log("WASL messaging gateway initialized");
@@ -229,6 +230,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
 
   broadcastMessage(conversationId: string, message: { id: string; conversationId: string; senderId: string; body: string; createdAt: Date }) {
     this.server.to(this.conversationRoom(conversationId)).emit("message:new", message);
+    void this.push?.message(conversationId, message);
     this.notifyActivity(conversationId);
   }
 

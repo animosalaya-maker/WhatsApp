@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from "@nestjs/common";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
+import { PushService } from "../push/push.service";
 
 export type CallOutcome = "ANSWERED" | "MISSED" | "DECLINED" | "CANCELLED";
 type EndReason = "ended" | "declined" | "cancelled" | "no_answer" | "answered_elsewhere" | "connection_lost";
@@ -14,6 +15,8 @@ type LiveCall = {
   callerSocket: string;
   calleeSocket: string | null;
   from: { waslId: string; displayName: string; username: string | null; avatarUrl: string | null };
+  /** Lets the called phone answer from its notification, for this call only. */
+  key: string;
   ringTimer?: NodeJS.Timeout;
   graceTimers: Map<string, NodeJS.Timeout>;
 };
@@ -36,7 +39,7 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
   ringMs = 45_000;
   graceMs = 20_000;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly push: PushService) {}
 
   connect(emit: Emit) { this.emit = emit; }
 
@@ -73,12 +76,13 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
     if (this.of(userId).length) return failure("ALREADY_IN_CALL");
 
     const online = await isOnline(callee.userId);
+    const reachable = online || await this.push.canReach(callee.userId);
     const row = await this.prisma.call.create({
       data: { conversationId, callerId: userId, calleeId: callee.userId, video, outcome: "MISSED" },
       select: { id: true },
     });
     // Checked again after waiting for the database, because another call may have started meanwhile.
-    const unavailable = this.of(userId).length ? "ALREADY_IN_CALL" : this.of(callee.userId).length >= MAX_CALLS ? "BUSY" : !online ? "OFFLINE" : null;
+    const unavailable = this.of(userId).length ? "ALREADY_IN_CALL" : this.of(callee.userId).length >= MAX_CALLS ? "BUSY" : !reachable ? "OFFLINE" : null;
     if (unavailable) {
       await this.close(row.id, "MISSED");
       if (unavailable !== "ALREADY_IN_CALL") this.emit({ userId: callee.userId }, "call:history", {});
@@ -88,7 +92,7 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
     const profile = caller.user.profile;
     const hidden = caller.user.privacy?.profileVisibility === "NOBODY";
     const call: LiveCall = {
-      id: row.id, conversationId, video, callerId: userId, calleeId: callee.userId, callerSocket: socketId, calleeSocket: null, graceTimers: new Map(),
+      id: row.id, conversationId, video, callerId: userId, calleeId: callee.userId, callerSocket: socketId, calleeSocket: null, graceTimers: new Map(), key: randomBytes(24).toString("hex"),
       from: {
         waslId: caller.user.waslId,
         username: profile?.username ?? null,
@@ -100,7 +104,19 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
     this.calls.set(call.id, call);
     call.ringTimer = setTimeout(() => { void this.finish(call, "MISSED", "no_answer"); }, this.ringMs);
     this.emit({ userId: callee.userId }, "call:incoming", this.invitation(call));
-    return { ok: true as const, callId: call.id, waiting, iceServers: this.iceServers(userId) };
+    // Also when connected: a phone in a pocket keeps its connection for a while but does not wake up by it.
+    void this.push.send(callee.userId, { type: "call", callId: call.id, key: call.key, name: call.from.displayName, video }, Math.round(this.ringMs / 1000));
+    return { ok: true as const, callId: call.id, waiting, ringing: online, iceServers: this.iceServers(userId) };
+  }
+
+  /** From the notification of a phone on which the app is closed. */
+  async fromNotification(callId: string, key: unknown, action: unknown) {
+    const call = this.calls.get(callId);
+    const given = Buffer.from(typeof key === "string" ? key : "");
+    if (!call || call.calleeSocket || given.length !== call.key.length || !timingSafeEqual(given, Buffer.from(call.key))) return failure("NOT_FOUND");
+    if (action === "decline") await this.finish(call, "DECLINED", "declined");
+    else this.emit({ socketId: call.callerSocket }, "call:ringing", { callId });
+    return { ok: true as const };
   }
 
   async accept(userId: string, socketId: string, callId: string) {
@@ -111,6 +127,7 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
     await this.prisma.call.update({ where: { id: callId }, data: { outcome: "ANSWERED", answeredAt: new Date() } });
     if (!this.calls.has(callId)) return failure("NOT_FOUND");
     this.emit({ userId }, "call:ended", { callId, reason: "answered_elsewhere" satisfies EndReason }, socketId);
+    void this.push.send(userId, { type: "call_end", callId, missed: false }, 60);
     this.emit({ socketId: call.callerSocket }, "call:accepted", { callId });
     return { ok: true as const, iceServers: this.iceServers(userId) };
   }
@@ -202,6 +219,7 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
   private async finish(call: LiveCall, outcome: CallOutcome, reason: EndReason) {
     if (!this.calls.delete(call.id)) return;
     this.clearTimers(call);
+    if (!call.calleeSocket) void this.push.send(call.calleeId, { type: "call_end", callId: call.id, missed: outcome !== "DECLINED", name: call.from.displayName, video: call.video }, 86_400);
     for (const userId of [call.callerId, call.calleeId]) this.emit({ userId }, "call:ended", { callId: call.id, reason });
     await this.close(call.id, outcome);
     for (const userId of [call.callerId, call.calleeId]) this.emit({ userId }, "call:history", {});
