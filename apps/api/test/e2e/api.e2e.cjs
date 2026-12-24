@@ -297,6 +297,26 @@ test("WASL API end to end", async (t) => {
     assert.equal((await send(e, "call:end", { callId: started.callId })).code, "NOT_FOUND");
     assert.equal((await send(e, "call:start", { conversationId: chat })).code, "NOT_FOUND");
 
+    // Someone else calls meanwhile: it rings as a second call, and a third caller hears that the line is busy.
+    const bobName = `bob_${run}`;
+    const eveChat = (await call("/conversations/direct", { method: "POST", token: eve, body: { username: bobName } })).data.id;
+    const waiting = next(b, "call:incoming");
+    const other = await send(e, "call:start", { conversationId: eveChat, video: false });
+    assert.deepEqual([other.ok, other.waiting], [true, true], JSON.stringify(other));
+    assert.equal((await waiting).callId, other.callId);
+    const both = await send(b, "call:sync", { callId: started.callId });
+    assert.deepEqual([both.active, both.incoming.callId], [true, other.callId]);
+    const third = (await register("third")).data.session.token;
+    const f = connect(third);
+    sockets.push(f);
+    await next(f, "messaging:ready");
+    const thirdChat = (await call("/conversations/direct", { method: "POST", token: third, body: { username: bobName } })).data.id;
+    assert.equal((await send(f, "call:start", { conversationId: thirdChat })).code, "BUSY");
+    assert.equal((await send(b, "call:accept", { callId: other.callId })).ok, true);
+    const otherEnded = next(e, "call:ended");
+    await send(b, "call:end", { callId: other.callId });
+    await otherEnded;
+
     // The connection drops for a moment: the call survives and moves to the new connection.
     a.disconnect();
     const a2 = connect(alice.token);
@@ -325,6 +345,49 @@ test("WASL API end to end", async (t) => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal((await send(a2, "call:start", { conversationId: chat })).code, "OFFLINE");
     assert.equal((await call("/calls", { token: bob.token })).data[0].outcome, "MISSED");
+  });
+
+  await t.test("chat tools: library, search, saved messages, lists, disappearing and clearing", async () => {
+    const say = (token, body) => call(`/conversations/${chat}/messages`, { method: "POST", token, body: { body } });
+    const link = await say(alice.token, "Look at https://example.com/offer 100%");
+    const details = async (token = bob.token) => (await call(`/conversations/${chat}/details`, { token })).data;
+    const before = await details();
+    assert.ok(before.counts.links >= 1 && before.counts.media >= 1 && before.recent.length >= 1, JSON.stringify(before.counts));
+    assert.equal((await call(`/conversations/${chat}/library?kind=links`, { token: bob.token })).data.items[0].id, link.data.id);
+    assert.equal((await call(`/conversations/${chat}/library?kind=other`, { token: bob.token })).status, 400);
+    assert.deepEqual((await call(`/conversations/${chat}/search?q=${encodeURIComponent("100%")}`, { token: bob.token })).data.items.map((m) => m.id), [link.data.id]);
+    assert.deepEqual((await call(`/conversations/${chat}/search?q=${encodeURIComponent("%%")}`, { token: bob.token })).data.items, []);
+
+    assert.equal((await call(`/conversations/${chat}/messages/${link.data.id}/star`, { method: "PUT", token: bob.token })).data.starred, true);
+    assert.equal((await call(`/conversations/${chat}/starred`, { token: bob.token })).data.items.length, 1);
+    assert.equal((await call(`/conversations/${chat}/starred`, { token: alice.token })).data.items.length, 0);
+    assert.equal((await call(`/conversations/${chat}/messages`, { token: bob.token })).data.items.at(-1).starred, true);
+
+    const set = await call(`/conversations/${chat}/preferences`, { method: "PATCH", token: bob.token, body: { pinned: true, archived: true, muteSeconds: 28800, saveMedia: true, lists: ["Work"] } });
+    assert.equal(set.status, 200);
+    assert.ok(set.data.pinnedAt && set.data.archived && set.data.mutedUntil && set.data.saveMedia);
+    const row = (await call("/conversations", { token: bob.token })).data.find((item) => item.id === chat);
+    assert.deepEqual([row.lists, row.archived, row.self], [["Work"], true, false]);
+    assert.equal((await call("/conversations", { token: alice.token })).data.find((item) => item.id === chat).archived, false);
+    assert.equal((await call(`/conversations/${chat}/preferences`, { method: "PATCH", token: bob.token, body: { muteSeconds: 5 } })).status, 400);
+
+    assert.deepEqual((await call(`/conversations/${chat}/rules`, { method: "PATCH", token: bob.token, body: { disappearSeconds: 604800, restricted: true } })).data, { disappearSeconds: 604800, restricted: true });
+    assert.equal((await details(alice.token)).disappearSeconds, 604800);
+    await call(`/conversations/${chat}/rules`, { method: "PATCH", token: alice.token, body: { disappearSeconds: 0, restricted: false } });
+
+    const mine = (await call("/conversations/direct", { method: "POST", token: bob.token, body: { username: `bob_${run}` } })).data.id;
+    await call(`/conversations/${mine}/messages`, { method: "POST", token: bob.token, body: { body: "Buy milk" } });
+    assert.equal((await call("/conversations", { token: bob.token })).data.find((item) => item.id === mine).self, true);
+
+    const stranger = (await register("curious")).data.session.token;
+    for (const path of ["details", "starred", "search?q=look", "library?kind=media"]) assert.equal((await call(`/conversations/${chat}/${path}`, { token: stranger })).status, 404, path);
+
+    assert.equal((await call(`/conversations/${chat}/clear`, { method: "POST", token: bob.token })).status, 201);
+    assert.equal((await call(`/conversations/${chat}/messages`, { token: bob.token })).data.items.length, 0);
+    assert.ok((await call(`/conversations/${chat}/messages`, { token: alice.token })).data.items.length > 0);
+    const cleared = (await call("/conversations", { token: bob.token })).data.find((item) => item.id === chat);
+    assert.deepEqual([cleared.lastMessage, cleared.unreadCount], [null, 0]);
+    await call(`/conversations/${chat}/preferences`, { method: "PATCH", token: bob.token, body: { archived: false, pinned: false, muteSeconds: 0 } });
   });
 
   await t.test("reels: upload in pieces, watch, like, comment, follow, report, delete", async () => {

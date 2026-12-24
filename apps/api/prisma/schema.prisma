@@ -41,6 +41,7 @@ model User {
   sessions       Session[]
   memberships    ConversationParticipant[]
   sentMessages   Message[]
+  stars          MessageStar[]
   attachments    MessageAttachment[] @relation("AttachmentUploader")
   blocksGiven    UserBlock[] @relation("Blocker")
   blocksReceived UserBlock[] @relation("Blocked")
@@ -119,6 +120,10 @@ model Conversation {
   participants ConversationParticipant[]
   messages     Message[]
   calls Call[]
+  // New messages are removed for both people after this time.
+  disappearSeconds Int?    @map("disappear_seconds")
+  // No screenshots, copying or saving in this chat.
+  restricted       Boolean @default(false)
   @@index([updatedAt])
   @@map("conversations")
 }
@@ -130,6 +135,12 @@ model ConversationParticipant {
   joinedAt       DateTime     @default(now()) @map("joined_at")
   lastReadAt     DateTime?    @map("last_read_at")
   favorite       Boolean      @default(false)
+  mutedUntil     DateTime?    @map("muted_until")
+  clearedAt      DateTime?    @map("cleared_at")
+  pinnedAt       DateTime?    @map("pinned_at")
+  archived       Boolean      @default(false)
+  saveMedia      Boolean      @default(false) @map("save_media")
+  lists          String[]     @default([])
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([conversationId, userId])
@@ -165,11 +176,25 @@ model Message {
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender         User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
   attachments    MessageAttachment[]
+  expiresAt      DateTime?    @map("expires_at")
+  stars          MessageStar[]
+  @@index([expiresAt])
   @@index([conversationId, createdAt])
   @@index([senderId])
   @@map("messages")
 }
 
+
+model MessageStar {
+  userId    String   @map("user_id")
+  messageId String   @map("message_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  @@id([userId, messageId])
+  @@index([messageId])
+  @@map("message_stars")
+}
 
 model UserBlock {
   id        String   @id @default(cuid())

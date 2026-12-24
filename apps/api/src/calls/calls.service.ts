@@ -18,6 +18,8 @@ type LiveCall = {
   graceTimers: Map<string, NodeJS.Timeout>;
 };
 
+/** One conversation and one more that rings or is on hold. */
+const MAX_CALLS = 2;
 const failure = (code: string) => ({ ok: false as const, code });
 
 /**
@@ -28,9 +30,8 @@ const failure = (code: string) => ({ ok: false as const, code });
 @Injectable()
 export class CallsService implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(CallsService.name);
+  // Nobody can be in more than MAX_CALLS of them.
   private readonly calls = new Map<string, LiveCall>();
-  // One entry per person, so nobody can be in two calls.
-  private readonly byUser = new Map<string, string>();
   private emit: Emit = () => undefined;
   ringMs = 45_000;
   graceMs = 20_000;
@@ -69,7 +70,7 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
     // "Contacts" are the people this person has written to: anyone can open a chat with a username.
     const allowed = who === "EVERYONE" || (who === "CONTACTS" && !!(await this.prisma.message.findFirst({ where: { conversationId, senderId: callee.userId }, select: { id: true } })));
     if (!allowed) return failure("NOT_ALLOWED");
-    if (this.byUser.has(userId)) return failure("ALREADY_IN_CALL");
+    if (this.of(userId).length) return failure("ALREADY_IN_CALL");
 
     const online = await isOnline(callee.userId);
     const row = await this.prisma.call.create({
@@ -77,7 +78,7 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
       select: { id: true },
     });
     // Checked again after waiting for the database, because another call may have started meanwhile.
-    const unavailable = this.byUser.has(userId) ? "ALREADY_IN_CALL" : this.byUser.has(callee.userId) ? "BUSY" : !online ? "OFFLINE" : null;
+    const unavailable = this.of(userId).length ? "ALREADY_IN_CALL" : this.of(callee.userId).length >= MAX_CALLS ? "BUSY" : !online ? "OFFLINE" : null;
     if (unavailable) {
       await this.close(row.id, "MISSED");
       if (unavailable !== "ALREADY_IN_CALL") this.emit({ userId: callee.userId }, "call:history", {});
@@ -95,12 +96,11 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
         avatarUrl: hidden ? null : (profile?.avatarUrl ?? null),
       },
     };
+    const waiting = this.of(callee.userId).length > 0;
     this.calls.set(call.id, call);
-    this.byUser.set(userId, call.id);
-    this.byUser.set(callee.userId, call.id);
     call.ringTimer = setTimeout(() => { void this.finish(call, "MISSED", "no_answer"); }, this.ringMs);
     this.emit({ userId: callee.userId }, "call:incoming", this.invitation(call));
-    return { ok: true as const, callId: call.id, iceServers: this.iceServers(userId) };
+    return { ok: true as const, callId: call.id, waiting, iceServers: this.iceServers(userId) };
   }
 
   async accept(userId: string, socketId: string, callId: string) {
@@ -136,27 +136,25 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
 
   /** After (re)connecting, a device learns whether it is being called and can take its call back. */
   sync(userId: string, socketId: string, currentCallId?: string) {
-    const call = this.calls.get(this.byUser.get(userId) ?? "");
-    if (!call) return { ok: true as const, active: false };
-    if (currentCallId === call.id && (userId === call.callerId || call.calleeSocket)) {
-      if (userId === call.callerId) call.callerSocket = socketId; else call.calleeSocket = socketId;
-      const timer = call.graceTimers.get(userId);
-      if (timer) { clearTimeout(timer); call.graceTimers.delete(userId); }
-      return { ok: true as const, active: true, answered: !!call.calleeSocket };
-    }
-    if (userId === call.calleeId && !call.calleeSocket) return { ok: true as const, active: false, incoming: this.invitation(call) };
-    return { ok: true as const, active: false };
+    const ringing = this.of(userId).find((call) => call.calleeId === userId && !call.calleeSocket);
+    const incoming = ringing ? { incoming: this.invitation(ringing) } : {};
+    const call = this.of(userId).find((item) => item.id === currentCallId);
+    if (!call || (userId === call.calleeId && !call.calleeSocket)) return { ok: true as const, active: false, ...incoming };
+    if (userId === call.callerId) call.callerSocket = socketId; else call.calleeSocket = socketId;
+    const timer = call.graceTimers.get(userId);
+    if (timer) { clearTimeout(timer); call.graceTimers.delete(userId); }
+    return { ok: true as const, active: true, answered: !!call.calleeSocket, ...incoming };
   }
 
   disconnected(userId: string, socketId: string) {
-    const call = this.calls.get(this.byUser.get(userId) ?? "");
-    if (!call) return;
-    const mine = userId === call.callerId ? call.callerSocket : call.calleeSocket;
-    if (mine !== socketId || call.graceTimers.has(userId)) return;
-    // A short network change must not end the call: sound flows directly between the devices.
-    call.graceTimers.set(userId, setTimeout(() => {
-      void this.finish(call, call.calleeSocket ? "ANSWERED" : "CANCELLED", "connection_lost");
-    }, this.graceMs));
+    for (const call of this.of(userId)) {
+      const mine = userId === call.callerId ? call.callerSocket : call.calleeSocket;
+      if (mine !== socketId || call.graceTimers.has(userId)) continue;
+      // A short network change must not end the call: sound flows directly between the devices.
+      call.graceTimers.set(userId, setTimeout(() => {
+        void this.finish(call, call.calleeSocket ? "ANSWERED" : "CANCELLED", "connection_lost");
+      }, this.graceMs));
+    }
   }
 
   async history(userId: string) {
@@ -192,6 +190,8 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
     return { callId: call.id, conversationId: call.conversationId, video: call.video, from: call.from };
   }
 
+  private of(userId: string) { return [...this.calls.values()].filter((call) => this.isParty(call, userId)); }
+
   private isParty(call: LiveCall, userId: string) { return userId === call.callerId || userId === call.calleeId; }
 
   private clearTimers(call: LiveCall) {
@@ -201,8 +201,6 @@ export class CallsService implements OnApplicationBootstrap, OnApplicationShutdo
 
   private async finish(call: LiveCall, outcome: CallOutcome, reason: EndReason) {
     if (!this.calls.delete(call.id)) return;
-    this.byUser.delete(call.callerId);
-    this.byUser.delete(call.calleeId);
     this.clearTimers(call);
     for (const userId of [call.callerId, call.calleeId]) this.emit({ userId }, "call:ended", { callId: call.id, reason });
     await this.close(call.id, outcome);

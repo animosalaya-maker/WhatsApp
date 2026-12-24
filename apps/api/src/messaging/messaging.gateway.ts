@@ -17,6 +17,10 @@ type SocketSession = { id: string; userId: string };
 type RateWindow = { startedAt: number; count: number };
 type AuthenticatedSocket = Socket & { data: { waslSession?: SocketSession; sendWindow?: RateWindow } };
 
+/** When a new message of this chat has to disappear. */
+export const expiryOf = (rules?: { disappearSeconds?: number | null } | null) =>
+  rules?.disappearSeconds ? { expiresAt: new Date(Date.now() + rules.disappearSeconds * 1000) } : {};
+
 // HTTP throttling does not cover WebSocket events, so sends are limited here.
 const SEND_WINDOW_MS = 60_000;
 const SEND_LIMIT = 60;
@@ -115,13 +119,13 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     if (!this.allowSend(client)) return { ok: false, code: "RATE_LIMITED" };
     const member = await this.prisma.conversationParticipant.findUnique({
       where: { conversationId_userId: { conversationId, userId: session.userId } },
-      select: { id: true },
+      select: { id: true, conversation: { select: { disappearSeconds: true } } },
     });
     if (!member) return { ok: false, code: "NOT_FOUND" };
     if (await this.isBlocked(conversationId, session.userId)) return { ok: false, code: "NOT_FOUND" };
 
     const message = await this.prisma.message.create({
-      data: { conversationId, senderId: session.userId, body },
+      data: { conversationId, senderId: session.userId, body, ...expiryOf(member.conversation) },
       select: { id: true, conversationId: true, senderId: true, body: true, createdAt: true },
     });
     await this.prisma.conversation.update({
@@ -190,7 +194,11 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
     });
     if (!member) return { ok: false, code: "NOT_FOUND" };
     if (await this.isBlocked(conversationId, session.userId)) return { ok: false, code: "NOT_FOUND" };
-    this.server.to(this.conversationRoom(conversationId)).except(client.id).emit(
+    // The chat list also shows who is typing.
+    const others = typeof this.prisma.conversationParticipant.findMany === "function"
+      ? await this.prisma.conversationParticipant.findMany({ where: { conversationId, userId: { not: session.userId } }, select: { userId: true } }) : [];
+    const rooms = [this.conversationRoom(conversationId), ...others.map((item) => this.userRoom(item.userId))];
+    this.server.to(rooms).except(client.id).emit(
       active ? "typing:started" : "typing:stopped",
       { conversationId, userId: session.userId },
     );
@@ -244,7 +252,7 @@ export class MessagingGateway implements OnGatewayInit, OnGatewayConnection, OnG
   }
 
   /** Tells every participant's devices to refresh the chat list, even when the chat is not open. */
-  private notifyActivity(conversationId: string) {
+  notifyActivity(conversationId: string) {
     void this.prisma.conversationParticipant
       .findMany({ where: { conversationId }, select: { userId: true } })
       .then((participants) => {
