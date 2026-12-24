@@ -10,13 +10,16 @@ import { LinearGradient } from "expo-linear-gradient";
 import * as Sharing from "expo-sharing";
 import { Socket } from "socket.io-client";
 import { api, errorMessage } from "../api";
-import { API_URL } from "../config";
+import { useSheet } from "../components/Sheet";
 import { Avatar, IconButton, IconName, mediaSource, Name, T } from "../components/ui";
 import { VoicePlayer } from "../components/Voice";
 import { clock, dayKey, dayLabel, duration, fileSize, lastSeen } from "../format";
+import { blockScreenshots, download, saveImage, toArabic } from "../phone";
 import { MESSAGE_SIZE, recentMessages, rememberMessages, usePrefs } from "../store";
 import { colors, fonts, shared } from "../theme";
 import { Attachment, ATTACHMENT_BODY, attachmentsOf, Conversation, Me, Message, peerName } from "../types";
+import { disappearText } from "./Contact";
+import { ImageViewer } from "./Library";
 
 const MIN_VOICE_MS = 700;
 const MAX_VOICE_MS = 15 * 60_000 - 1000;
@@ -32,6 +35,12 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
   const [hasMore, setHasMore] = useState(() => recentMessages.get(id)?.hasMore ?? false);
   const [loading, setLoading] = useState(() => !recentMessages.has(id));
   const textSize = MESSAGE_SIZE[usePrefs().textSize];
+  const { translate } = usePrefs();
+  const translated = translate.includes(id);
+  const restricted = !!conversation.restricted;
+  const sheet = useSheet();
+  const saveMedia = useRef(false);
+  saveMedia.current = !!conversation.saveMedia && !restricted;
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<Message | null>(null);
@@ -84,6 +93,8 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
   // Also runs after every reconnect, to fetch what arrived meanwhile.
   useEffect(() => { void loadLatest(); }, [loadLatest, ready]);
 
+  useEffect(() => { if (!restricted) return; blockScreenshots(true); return () => blockScreenshots(false); }, [restricted]);
+
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -99,7 +110,10 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
     const onNew = (message: Message) => {
       if (message.conversationId !== id) return;
       add(message);
-      if (message.senderId !== me.id) { setTyping(false); markRead(); }
+      if (message.senderId === me.id) return;
+      setTyping(false); markRead();
+      const picture = attachmentsOf(message)[0];
+      if (saveMedia.current && picture?.mimeType.startsWith("image/")) void saveImage(id, picture, token).catch(() => undefined);
     };
     const onUpdated = (message: Message) => { if (message.conversationId === id) setMessages(current => current.map(item => item.id === message.id ? { ...item, ...message } : item)); };
     const onDeleted = (payload: { id: string }) => setMessages(current => current.filter(item => item.id !== payload.id));
@@ -122,7 +136,7 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
       state.remove();
       socket.emit("conversation:leave", { conversationId: id });
     };
-  }, [socket, ready, id, me.id, add]);
+  }, [socket, ready, id, me.id, token, add]);
 
   useEffect(() => {
     const load = () => { api<{ online: boolean; lastSeenAt: string | null }>(`/conversations/${id}/presence`, token).then(value => { if (alive.current) setPresence(value); }).catch(() => undefined); };
@@ -224,19 +238,25 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
   useEffect(() => { if (recording && recordedMs >= MAX_VOICE_MS) void finishRecording(true); }, [recording, recordedMs, finishRecording]);
 
   async function openFile(file: Attachment) {
+    if (restricted) return notify("هذه دردشة مقيّدة. لا يمكن إخراج الملفات منها.");
     try {
-      const target = `${FileSystem.cacheDirectory}${file.id}-${file.originalName.replace(/[^\p{L}\p{N}._-]/gu, "_")}`;
-      const result = await FileSystem.downloadAsync(`${API_URL}/conversations/${id}/attachments/${file.id}`, target, { headers: { Authorization: `Bearer ${token}` } });
-      if (result.status !== 200) throw new Error("تعذّر تنزيل الملف");
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(result.uri, { mimeType: file.mimeType, dialogTitle: file.originalName });
+      const uri = await download(id, file, token);
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: file.mimeType, dialogTitle: file.originalName });
     } catch { notify("تعذّر تنزيل الملف."); }
+  }
+
+  async function star(message: Message) {
+    const starred = !message.starred;
+    try {
+      await api(`/conversations/${id}/messages/${message.id}/star`, token, { method: starred ? "PUT" : "DELETE" });
+      setMessages(current => current.map(item => item.id === message.id ? { ...item, starred } : item));
+    } catch (e) { notify(errorMessage(e, "تعذّر حفظ الرسالة")); }
   }
 
   function messageMenu(message: Message) {
     const isText = message.body !== ATTACHMENT_BODY;
     const own = message.senderId === me.id;
-    if (!isText && !own) return;
-    // Android alerts hold at most three buttons.
+    const picture = attachmentsOf(message).find(file => file.mimeType.startsWith("image/"));
     const remove = () => Alert.alert("حذف الرسالة؟", "ستُحذف عند الطرفين.", [
       { text: "إلغاء", style: "cancel" },
       { text: "حذف", style: "destructive", onPress: async () => {
@@ -246,14 +266,16 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
         } catch (e) { notify(errorMessage(e, "تعذّر حذف الرسالة")); }
       } },
     ]);
-    Alert.alert("الرسالة", undefined, [
-      ...(isText ? [{ text: "نسخ", onPress: () => { void Clipboard.setStringAsync(message.body); } }] : []),
-      ...(isText && own ? [{ text: "تعديل", onPress: () => { setEditing(message); setDraft(message.body); } }] : []),
-      ...(own ? [{ text: "حذف", style: "destructive" as const, onPress: remove }] : []),
-    ], { cancelable: true });
+    sheet.open({ actions: [
+      { icon: message.starred ? "bookmark" : "bookmark-outline", title: message.starred ? "إلغاء الحفظ" : "حفظ الرسالة", onPress: () => { void star(message); } },
+      ...(isText && !restricted ? [{ icon: "copy-outline" as const, title: "نسخ", onPress: () => { void Clipboard.setStringAsync(message.body); } }] : []),
+      ...(picture && !restricted ? [{ icon: "download-outline" as const, title: "حفظ الصورة في الهاتف", onPress: () => { void saveImage(id, picture, token).then(() => notify("حُفظت الصورة في هاتفك.")).catch(e => notify(errorMessage(e, "تعذّر حفظ الصورة."))); } }] : []),
+      ...(isText && own ? [{ icon: "pencil-outline" as const, title: "تعديل", onPress: () => { setEditing(message); setDraft(message.body); } }] : []),
+      ...(own ? [{ icon: "trash-outline" as const, title: "حذف", danger: true, onPress: remove }] : []),
+    ] });
   }
 
-  const subtitle = typing ? "يكتب الآن…" : presence?.online ? "متصل الآن" : lastSeen(presence?.lastSeenAt ?? null);
+  const subtitle = conversation.self ? "رسائلك لنفسك" : typing ? "يكتب الآن…" : presence?.online ? "متصل الآن" : lastSeen(presence?.lastSeenAt ?? null);
   const lastIndexOfDay = useMemo(() => {
     const seen = new Set<string>();
     // The last row of a day in the inverted list is its first message.
@@ -266,7 +288,7 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
       <View style={styles.header}>
         <IconButton name="arrow-forward" label="رجوع" color={colors.accent} onPress={onBack} />
         <Pressable accessibilityRole="button" accessibilityLabel="فتح الملف الشخصي" onPress={onProfile} style={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
-          <Avatar name={peerName(conversation)} path={conversation.peer?.profile?.avatarUrl} token={token} size={42} />
+          <Avatar name={peerName(conversation)} path={(conversation.self ? me.profile : conversation.peer?.profile)?.avatarUrl} token={token} size={42} />
           <View style={{ flex: 1, marginStart: 10 }}>
             <Name verified={!!conversation.peer?.profile?.verifiedAt} style={{ fontFamily: fonts.bold, fontSize: 16 }}>{peerName(conversation)}</Name>
             {!!subtitle && <T numberOfLines={1} style={{ fontSize: 11, lineHeight: 17, color: typing || presence?.online ? colors.accent : colors.muted }}>{subtitle}</T>}
@@ -277,9 +299,10 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
           <IconButton name="call-outline" label="مكالمة صوتية" color={colors.accent} onPress={() => onCall(false)} />
         </>}
       </View>
+      {(!!conversation.disappearSeconds || restricted) && <View style={styles.rule}><Ionicons name={restricted ? "shield-half-outline" : "timer-outline"} size={14} color={colors.muted} /><T style={{ fontSize: 11, color: colors.muted }}>{[restricted && "دردشة مقيّدة", conversation.disappearSeconds && `تختفي الرسائل بعد ${disappearText(conversation.disappearSeconds)}`].filter(Boolean).join(" · ")}</T></View>}
       {loading ? <ActivityIndicator color={colors.accent} style={{ flex: 1 }} /> : !messages.length ? (
         <View style={styles.empty}>
-          <T style={{ color: colors.muted, textAlign: "center" }}>{failed ? "تعذّر تحميل الرسائل." : "قل مرحباً 👋"}</T>
+          <T style={{ color: colors.muted, textAlign: "center" }}>{failed ? "تعذّر تحميل الرسائل." : conversation.self ? "اكتب لنفسك ملاحظة أو احفظ صورة هنا." : "قل مرحباً 👋"}</T>
           {failed && <Pressable onPress={() => { setLoading(true); void loadLatest(); }}><T style={{ color: colors.accent, padding: 12 }}>إعادة المحاولة</T></Pressable>}
         </View>
       ) : (
@@ -300,6 +323,7 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
                 {lastIndexOfDay.has(item.id) && <T style={styles.day}>{dayLabel(item.createdAt)}</T>}
                 <Pressable onLongPress={() => messageMenu(item)} style={[styles.bubble, mine ? styles.mine : styles.theirs]}>
                   {item.body !== ATTACHMENT_BODY && <T style={{ fontSize: textSize, lineHeight: textSize * 1.6 }}>{item.body}</T>}
+                  {translated && !mine && item.body !== ATTACHMENT_BODY && <Translation id={item.id} text={item.body} size={textSize} />}
                   {attachmentsOf(item).map(file => file.mimeType.startsWith("audio/")
                     ? <VoicePlayer key={file.id} attachment={file} conversationId={id} token={token} onError={notify} />
                     : file.mimeType.startsWith("image/") ? (
@@ -313,9 +337,10 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
                       </Pressable>
                     ))}
                   <View style={styles.stamp}>
+                    {item.starred && <Ionicons name="bookmark" size={11} color="#a9bcbf" />}
                     {item.editedAt && <T style={styles.meta}>معدّلة</T>}
                     <T style={styles.meta}>{clock(item.createdAt)}</T>
-                    {mine && <Ionicons name={read ? "checkmark-done" : "checkmark"} size={15} color={read ? colors.accent : colors.muted} />}
+                    {mine && !conversation.self && <Ionicons name={read ? "checkmark-done" : "checkmark"} size={15} color={read ? colors.accent : colors.muted} />}
                   </View>
                 </Pressable>
               </View>
@@ -325,7 +350,7 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
       )}
       {uploading && <View style={styles.notice}><ActivityIndicator size="small" color={colors.accent} /><T style={{ color: colors.muted, fontSize: 12 }}>جارٍ الإرسال…</T></View>}
       {editing && <View style={styles.notice}><Ionicons name="pencil" size={16} color={colors.accent} /><T numberOfLines={1} style={{ flex: 1, fontSize: 12 }}>تعديل: {editing.body}</T><IconButton name="close" size={18} label="إلغاء التعديل" onPress={() => { setEditing(null); setDraft(""); }} /></View>}
-      {!conversation.peer ? <T style={{ textAlign: "center", color: colors.muted, padding: 18 }}>هذا الحساب محذوف. لا يمكن المراسلة.</T> : <View style={styles.composer}>
+      {!conversation.peer && !conversation.self ? <T style={{ textAlign: "center", color: colors.muted, padding: 18 }}>هذا الحساب محذوف. لا يمكن المراسلة.</T> : <View style={styles.composer}>
         {recording ? <>
           <IconButton name="trash-outline" label="إلغاء التسجيل" color={colors.danger} onPress={() => { void finishRecording(false); }} />
           <View style={[styles.field, { justifyContent: "center", gap: 10 }]}><View style={styles.recordDot} /><T accessibilityLiveRegion="none">جارٍ التسجيل {duration(recordedMs)}</T></View>
@@ -350,17 +375,21 @@ export function ChatScreen({ me, token, conversation, socket, ready, inCall, onB
           </View>
         </Pressable>
       </Modal>
-      <Modal visible={!!image} transparent animationType="fade" onRequestClose={() => setImage(null)}>
-        <View style={{ flex: 1, backgroundColor: "#000" }}>
-          {image && <Image resizeMode="contain" accessibilityLabel={image.originalName} source={mediaSource(`/conversations/${id}/attachments/${image.id}`, token)} style={{ flex: 1 }} />}
-          <View style={styles.viewer}>
-            <IconButton name="close" label="إغلاق الصورة" onPress={() => setImage(null)} />
-            <IconButton name="share-social-outline" label="حفظ أو مشاركة" onPress={() => { if (image) void openFile(image); }} />
-          </View>
-        </View>
-      </Modal>
+      {image && <ImageViewer conversationId={id} file={image} token={token} notify={notify} restricted={restricted} onClose={() => setImage(null)} />}
+      {sheet.node}
     </KeyboardAvoidingView>
   );
+}
+
+/** The Arabic text under a message, made on this phone. */
+function Translation({ id, text, size }: { id: string; text: string; size: number }) {
+  const [arabic, setArabic] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    toArabic(id, text).then(value => { if (!cancelled) setArabic(value); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [id, text]);
+  return arabic ? <T style={{ fontSize: size, lineHeight: size * 1.6, color: colors.accent, borderTopWidth: 1, borderColor: "rgba(255,255,255,0.12)", marginTop: 4 }}>{arabic}</T> : null;
 }
 
 function RoundButton({ name, label, onPress, busy, flip }: { name: IconName; label: string; onPress: () => void; busy?: boolean; flip?: boolean }) {
@@ -375,6 +404,7 @@ function RoundButton({ name, label, onPress, busy, flip }: { name: IconName; lab
 
 const styles = StyleSheet.create({
   header: { height: 64, flexDirection: "row", alignItems: "center", paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: colors.line },
+  rule: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 4, backgroundColor: colors.surface },
   empty: { flex: 1, alignItems: "center", justifyContent: "center" },
   day: { alignSelf: "center", textAlign: "center", fontSize: 12, paddingHorizontal: 14, paddingVertical: 3, borderRadius: 10, backgroundColor: colors.raised, marginVertical: 10, overflow: "hidden" },
   bubble: { maxWidth: "82%", borderRadius: 16, paddingHorizontal: 12, paddingTop: 7, paddingBottom: 6 },
@@ -397,5 +427,4 @@ const styles = StyleSheet.create({
   attachments: { margin: 14, marginBottom: 76, padding: 20, flexDirection: "row", justifyContent: "space-around", ...shared.card },
   option: { alignItems: "center", gap: 6 },
   optionIcon: { width: 58, height: 58, borderRadius: 29, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.accentDark, alignItems: "center", justifyContent: "center" },
-  viewer: { position: "absolute", top: 40, start: 10, end: 10, flexDirection: "row", justifyContent: "space-between" },
 });

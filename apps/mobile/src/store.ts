@@ -3,8 +3,8 @@ import { useSyncExternalStore } from "react";
 import { Conversation, Me, Message } from "./types";
 
 /** Settings of this phone. They are not part of the account. */
-export type Prefs = { textSize: "small" | "normal" | "large"; lock: boolean; ringtone: boolean; vibration: boolean; callsSeenAt: string };
-const DEFAULTS: Prefs = { textSize: "normal", lock: false, ringtone: true, vibration: true, callsSeenAt: "" };
+export type Prefs = { textSize: "small" | "normal" | "large"; lock: boolean; ringtone: boolean; vibration: boolean; callsSeenAt: string; translate: string[]; tipClosed: boolean };
+const DEFAULTS: Prefs = { textSize: "normal", lock: false, ringtone: true, vibration: true, callsSeenAt: "", translate: [], tipClosed: false };
 export const MESSAGE_SIZE: Record<Prefs["textSize"], number> = { small: 13, normal: 15, large: 19 };
 
 const folder = FileSystem.documentDirectory;
@@ -42,7 +42,7 @@ export function rememberMessages(id: string, items: Message[], hasMore: boolean)
 export async function forgetAccount() {
   if (pending) { clearTimeout(pending); pending = null; }
   recentMessages.clear();
-  setPrefs({ lock: false, callsSeenAt: "" });
+  setPrefs({ lock: false, callsSeenAt: "", translate: [] });
   await FileSystem.deleteAsync(LAST, { idempotent: true }).catch(() => undefined);
 }
 

@@ -3,7 +3,7 @@ import { getPrefs } from "./store";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import InCallManager from "react-native-incall-manager";
 
-type NativeCallService = { start(title: string, text: string): void; stop(): void; showIncoming(title: string, text: string): void; hideIncoming(): void };
+type NativeCallService = { start(title: string, text: string): void; stop(): void; showIncoming(title: string, text: string): void; hideIncoming(): void; waitingTone(on: boolean): void };
 const service = requireOptionalNativeModule<NativeCallService>("CallService");
 
 /** Asks once for what makes calls pleasant. A refusal never prevents the call. */
@@ -34,7 +34,9 @@ export const callNotice = {
     else if (vibration) Vibration.vibrate([0, 1000, 1500], true);
     if (AppState.currentState !== "active") safely(() => service?.showIncoming(name, video ? "مكالمة فيديو واردة" : "مكالمة صوتية واردة"));
   },
-  stopRinging() { Vibration.cancel(); safely(() => InCallManager.stopRingtone()); safely(() => service?.hideIncoming()); },
+  /** A second call only beeps in the ear. */
+  waiting() { safely(() => service?.waitingTone(true)); if (getPrefs().vibration) Vibration.vibrate([0, 250, 150, 250]); },
+  stopRinging() { safely(() => service?.waitingTone(false)); Vibration.cancel(); safely(() => InCallManager.stopRingtone()); safely(() => service?.hideIncoming()); },
   ongoing(name: string) { safely(() => service?.start(name, "مكالمة جارية على وصل")); },
   finished() { safely(() => service?.stop()); },
 };

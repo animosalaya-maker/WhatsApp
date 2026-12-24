@@ -1,12 +1,14 @@
 import React, { ReactNode, useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, BackHandler, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as LocalAuthentication from "expo-local-authentication";
 import { api, errorMessage } from "../api";
 import { Slide } from "../components/Motion";
-import { Avatar, Button, Chip, Header, IconName, Name, T, Verified } from "../components/ui";
+import { Row as LineRow } from "../components/Row";
+import { Avatar, Button, Chip, Header, IconButton, IconName, mediaSource, T, Verified } from "../components/ui";
 import { calendarDate, clock, fileSize } from "../format";
 import { shortUrl } from "../links";
+import { LinkIcons } from "./Profile";
 import { clearTemporary, MESSAGE_SIZE, setPrefs, temporarySize, usePrefs } from "../store";
 import { colors, fonts, shared } from "../theme";
 import { Account, BadgeRequest, BlockedUser, DeviceSession, handle, inviteText, Me, PrivacySettings, Visibility } from "../types";
@@ -15,43 +17,70 @@ const { version } = require("../../app.json").expo as { version: string };
 type Page = "account" | "email" | "password" | "delete" | "badge" | "requests" | "privacy" | "blocked" | "security" | "devices" | "alerts" | "chats" | "storage" | "help";
 type Common = { me: Me; token: string; notify: (message: string) => void };
 
-export function SettingsScreen({ me, token, notify, onBack, onEdit, onLogout, onDeleted, onChanged }: Common & { onBack: () => void; onEdit: () => void; onLogout: () => void; onDeleted: () => void; onChanged: () => void }) {
-  const [path, setPath] = useState<Page[]>([]);
+export type SettingsPage = Page | "profile" | "reels";
+const LIST: { page: SettingsPage; icon: IconName; title: string; text?: string; owner?: boolean }[] = [
+  { page: "devices", icon: "laptop-outline", title: "الأجهزة المرتبطة", text: "أين حسابك مفتوح الآن" },
+  { page: "account", icon: "key-outline", title: "الحساب", text: "الإيميل، كلمة السر، حذف الحساب" },
+  { page: "privacy", icon: "lock-closed-outline", title: "الخصوصية", text: "الحسابات المحظورة، من يتصل بي، آخر ظهور" },
+  { page: "security", icon: "shield-checkmark-outline", title: "الأمان", text: "قفل التطبيق بالبصمة" },
+  { page: "badge", icon: "checkmark-circle-outline", title: "توثيق الحساب", text: "الشارة الزرقاء" },
+  { page: "requests", icon: "ribbon-outline", title: "طلبات التوثيق", text: "تظهر لك وحدك، مالك التطبيق", owner: true },
+  { page: "reels", icon: "film-outline", title: "مقاطعي", text: "الريلز والمتابعون" },
+  { page: "chats", icon: "chatbubbles-outline", title: "الدردشات", text: "حجم الخط" },
+  { page: "alerts", icon: "notifications-outline", title: "الإشعارات", text: "نغمة المكالمات والاهتزاز" },
+  { page: "storage", icon: "pie-chart-outline", title: "التخزين", text: "الملفات المؤقتة" },
+  { page: "help", icon: "help-circle-outline", title: "المساعدة", text: `أسئلة شائعة، النسخة ${version}` },
+];
+
+/** The last tab: who I am and every setting below it. */
+export function MeScreen({ me, token, notify, onOpen, onLogout }: Common & { onOpen: (page: SettingsPage) => void; onLogout: () => void }) {
+  const { profile } = me;
+  const { lock, tipClosed } = usePrefs();
+  const [query, setQuery] = useState<string | null>(null);
+  const share = () => { void Share.share({ message: inviteText(profile.username ?? "") }); };
+  const rows = LIST.filter(item => (!item.owner || me.owner) && (!query?.trim() || `${item.title} ${item.text ?? ""}`.includes(query.trim())));
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={styles.top}>
+        <View style={{ flex: 1 }}>{query !== null && <TextInput autoFocus accessibilityLabel="بحث في الإعدادات" value={query} onChangeText={setQuery} placeholder="ابحث في الإعدادات" placeholderTextColor={colors.muted} style={[shared.input, { minHeight: 42 }]} />}</View>
+        <IconButton name={query === null ? "search" : "close"} label={query === null ? "بحث" : "إغلاق البحث"} onPress={() => setQuery(query === null ? "" : null)} />
+        <IconButton name="share-social-outline" label="مشاركة المعرّف" onPress={share} />
+        <IconButton name="pencil" label="تعديل الملف الشخصي" onPress={() => onOpen("profile")} />
+      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 30 }}>
+        {query === null && <>
+          {profile.coverUrl?.startsWith("/media/") && <Image source={mediaSource(profile.coverUrl, token)} style={{ position: "absolute", top: 0, start: 0, end: 0, height: 92, opacity: 0.55, backgroundColor: colors.raised }} />}
+          <Pressable accessibilityRole="button" accessibilityLabel="فتح الملف الشخصي" onPress={() => onOpen("profile")} style={{ alignItems: "center", paddingHorizontal: 24, paddingBottom: 14, paddingTop: profile.coverUrl ? 26 : 0 }}>
+            <Avatar name={profile.displayName} path={profile.avatarUrl} token={token} size={112} />
+            <View style={[shared.row, { gap: 6, marginTop: 8 }]}><T style={{ fontFamily: fonts.bold, fontSize: 24, lineHeight: 38 }}>{profile.displayName}</T>{!!profile.verifiedAt && <Verified size={21} />}</View>
+            <T style={{ color: colors.muted, fontSize: 16 }}>{handle(profile.username ?? "")}</T>
+            {!!profile.bio && <T style={{ textAlign: "center" }}>{profile.bio}</T>}
+          </Pressable>
+          <LinkIcons links={profile.links ?? []} notify={notify} />
+          {!lock && !tipClosed && <View style={styles.tip}><Ionicons name="finger-print" size={30} color={colors.accent} /><Pressable accessibilityRole="button" onPress={() => onOpen("security")} style={{ flex: 1 }}><T style={{ fontFamily: fonts.bold }}>حماية حسابك</T><T>اقفل وصل ببصمتك أو رمز هاتفك. <T style={{ color: colors.accent, fontFamily: fonts.bold }}>تفعيل القفل</T></T></Pressable><IconButton name="close" size={19} label="إغلاق" onPress={() => setPrefs({ tipClosed: true })} /></View>}
+        </>}
+        <View style={{ height: 8 }} />
+        {rows.map(item => <LineRow key={item.page} icon={item.icon} title={item.title} text={item.text} onPress={() => onOpen(item.page)} />)}
+        {!query?.trim() && <>
+          <LineRow icon="people-outline" title="دعوة صديق" onPress={share} />
+          <LineRow icon="log-out-outline" title="تسجيل الخروج" danger onPress={() => Alert.alert("تسجيل الخروج؟", undefined, [{ text: "إلغاء", style: "cancel" }, { text: "خروج", style: "destructive", onPress: onLogout }])} />
+        </>}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** One settings page with the pages it leads to. */
+export function SettingsPages({ first, me, token, notify, onBack, onDeleted, onChanged }: Common & { first: Page; onBack: () => void; onDeleted: () => void; onChanged: () => void }) {
+  const [path, setPath] = useState<Page[]>([first]);
   const page = path[path.length - 1];
   const go = (next: Page) => setPath(list => [...list, next]);
-  const back = useCallback(() => { if (path.length) setPath(list => list.slice(0, -1)); else onBack(); }, [path.length, onBack]);
+  const back = useCallback(() => { if (path.length > 1) setPath(list => list.slice(0, -1)); else onBack(); }, [path.length, onBack]);
   useEffect(() => { const subscription = BackHandler.addEventListener("hardwareBackPress", () => { back(); return true; }); return () => subscription.remove(); }, [back]);
   const common = { me, token, notify, back };
 
   return (
     <View style={{ flex: 1 }}>
-      <Header title="الإعدادات" onBack={onBack} />
-      <ScrollView contentContainerStyle={styles.page}>
-        <Pressable accessibilityRole="button" onPress={onEdit} android_ripple={{ color: colors.raised }} style={[shared.card, styles.person]}>
-          <Avatar name={me.profile.displayName} path={me.profile.avatarUrl} token={token} size={60} />
-          <View style={{ flex: 1 }}><Name verified={!!me.profile.verifiedAt} style={{ fontFamily: fonts.bold, fontSize: 18 }}>{me.profile.displayName}</Name><T style={{ color: colors.accent }}>{handle(me.profile.username ?? "")}</T></View>
-          <Ionicons name="create-outline" size={21} color={colors.muted} />
-        </Pressable>
-        <Group>
-          <Row icon="person-circle-outline" title="الحساب" text="الإيميل، كلمة السر، حذف الحساب" onPress={() => go("account")} />
-          <Row icon="checkmark-circle-outline" title="توثيق الحساب" text="الشارة الزرقاء" onPress={() => go("badge")} />
-          {me.owner && <Row icon="ribbon-outline" title="طلبات التوثيق" text="تظهر لك وحدك، مالك التطبيق" onPress={() => go("requests")} />}
-        </Group>
-        <Group>
-          <Row icon="lock-closed-outline" title="الخصوصية" text="من يرى معلوماتك ومن يتصل بك" onPress={() => go("privacy")} />
-          <Row icon="shield-checkmark-outline" title="الأمان" text="قفل التطبيق، الأجهزة المتصلة" onPress={() => go("security")} />
-        </Group>
-        <Group>
-          <Row icon="notifications-outline" title="الرنين والإشعارات" onPress={() => go("alerts")} />
-          <Row icon="chatbubbles-outline" title="الدردشات" text="حجم الخط" onPress={() => go("chats")} />
-          <Row icon="server-outline" title="التخزين" onPress={() => go("storage")} />
-        </Group>
-        <Group>
-          <Row icon="person-add-outline" title="دعوة صديق" onPress={() => { void Share.share({ message: inviteText(me.profile.username ?? "") }); }} />
-          <Row icon="information-circle-outline" title="حول وصل" text={`النسخة ${version}`} onPress={() => go("help")} />
-        </Group>
-        <Button title="تسجيل الخروج" outline danger icon="log-out-outline" onPress={() => Alert.alert("تسجيل الخروج؟", undefined, [{ text: "إلغاء", style: "cancel" }, { text: "خروج", style: "destructive", onPress: onLogout }])} />
-      </ScrollView>
       {page && <Slide key={page}>
         {page === "account" ? <AccountPage {...common} go={go} />
           : page === "email" ? <EmailPage {...common} /> : page === "password" ? <PasswordPage {...common} />
@@ -272,14 +301,14 @@ function SecurityPage({ notify, back, go }: PageProps & { go: (page: Page) => vo
   }
   return <Shell title="الأمان" back={back}><Group>
     <Toggle icon="finger-print-outline" title="قفل التطبيق" text="يفتح ببصمتك أو رمز هاتفك" value={lock} onChange={value => { void change(value); }} />
-    <Row icon="phone-portrait-outline" title="الأجهزة المتصلة" text="أين حسابك مفتوح الآن" onPress={() => go("devices")} />
+    <Row icon="laptop-outline" title="الأجهزة المرتبطة" text="أين حسابك مفتوح الآن" onPress={() => go("devices")} />
   </Group></Shell>;
 }
 
 function DevicesPage({ token, notify, back }: PageProps) {
   const { value, waiting, load } = useLoaded<DeviceSession[]>("/sessions", token, notify);
   const end = async (id: string) => { try { await api(`/sessions/${id}`, token, { method: "DELETE" }); await load(); } catch (e) { notify(errorMessage(e, "تعذّر إنهاء الجلسة")); } };
-  return <Shell title="الأجهزة المتصلة" back={back}>{waiting ?? <Group>{value!.map(item => <Row key={item.id} icon={item.deviceType === "WEB" ? "desktop-outline" : "phone-portrait-outline"} title={`${item.deviceName || "جهاز"}${item.isCurrent ? " · هذا الجهاز" : ""}`} text={`آخر نشاط ${calendarDate(item.lastSeenAt)} ${clock(item.lastSeenAt)}`}>{item.isCurrent ? <View /> : <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { void end(item.id); }}><T style={{ color: colors.danger }}>إنهاء</T></Pressable>}</Row>)}</Group>}<T style={styles.hint}>إذا رأيت جهازاً لا تعرفه، أنهِ جلسته وغيّر كلمة السر.</T></Shell>;
+  return <Shell title="الأجهزة المرتبطة" back={back}>{waiting ?? <Group>{value!.map(item => <Row key={item.id} icon={item.deviceType === "WEB" ? "desktop-outline" : "phone-portrait-outline"} title={`${item.deviceName || "جهاز"}${item.isCurrent ? " · هذا الجهاز" : ""}`} text={`آخر نشاط ${calendarDate(item.lastSeenAt)} ${clock(item.lastSeenAt)}`}>{item.isCurrent ? <View /> : <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { void end(item.id); }}><T style={{ color: colors.danger }}>إنهاء</T></Pressable>}</Row>)}</Group>}<T style={styles.hint}>إذا رأيت جهازاً لا تعرفه، أنهِ جلسته وغيّر كلمة السر.</T></Shell>;
 }
 
 function AlertsPage({ back }: PageProps) {
@@ -325,7 +354,8 @@ function HelpPage({ back }: PageProps) {
 
 const styles = StyleSheet.create({
   page: { padding: 16, gap: 16, paddingBottom: 44 },
-  person: { flexDirection: "row", alignItems: "center", gap: 14, padding: 14, overflow: "hidden" },
+  top: { flexDirection: "row", alignItems: "center", minHeight: 58, paddingHorizontal: 10 },
+  tip: { flexDirection: "row", alignItems: "center", gap: 14, margin: 16, padding: 14, borderRadius: 18, backgroundColor: "#0b3a38" },
   section: { fontFamily: fonts.bold, fontSize: 15, color: colors.muted, paddingHorizontal: 4 },
   row: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 58, paddingHorizontal: 16, paddingVertical: 9 },
   hint: { color: colors.muted, fontSize: 12, lineHeight: 20 },

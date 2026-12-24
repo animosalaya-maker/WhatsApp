@@ -87,13 +87,23 @@ try:
     x1, _, x2, _ = map(int, re.findall(r"\d+", wait("الدردشات").get("bounds")))
     if x1 < 540: raise SystemExit("FAILED: the first start is laid out from the left")
     tap("WASL Check B"); wait("Hello from B"); shot("chat")
-    tap("فتح الملف الشخصي"); wait(f"checkb_{tag}"); shot("contact"); back(); wait("Hello from B"); back()
-    for tab, text in (("المكالمات", "لا توجد مكالمات بعد"), ("الريلز", "ريلز WASL"), ("الحالة", "حالتي"), ("حسابي", "تعديل الملف الشخصي")):
+    tap("فتح الملف الشخصي"); wait(f"checkb_{tag}"); shot("contact"); tap("بحث", exact=True); tap("كلمة البحث"); adb("shell", "input", "text", "Hello"); wait("Hello from B"); shot("search"); back(); back(); back(); wait("Hello from B"); back()
+    for tab, text in (("المكالمات", "لا توجد مكالمات بعد"), ("الريلز", "ريلز WASL"), ("الحالة", "إضافة حالة"), ("حسابي", "الأجهزة المرتبطة")):
         tap(tab); wait(text); shot(tab)
-    tap("الإعدادات"); wait("توثيق الحساب"); shot("settings")
-    for page, text in (("الحساب", "تاريخ الانضمام"), ("توثيق الحساب", "إرسال الطلب"), ("الخصوصية", "من يقدر يتصل بي"), ("الأمان", "قفل التطبيق"), ("الرنين والإشعارات", "نغمة الرنين")):
-        tap(page, exact=True); wait(text); shot(page); back(); wait("توثيق الحساب")
-    back(); tap("تعديل الملف الشخصي"); wait("المعرّف الشخصي"); shot("edit"); back(); wait("تعديل الملف الشخصي")
+    for page, text in (("الحساب", "تاريخ الانضمام"), ("الخصوصية", "من يقدر يتصل بي"), ("الأمان", "قفل التطبيق")):
+        tap(page, exact=True); wait(text); shot(page); back(); wait("الأجهزة المرتبطة")
+    tap("تعديل الملف الشخصي"); wait("اسم المستخدم"); shot("profile"); tap("حول", exact=True); wait("النبذة"); shot("about"); back(); back(); wait("الأجهزة المرتبطة")
+
+    # The other person calls: the notice appears, is answered and the call can be put aside.
+    tap("الدردشات"); wait("WASL Check B")
+    adb("shell", "pm", "grant", PACKAGE, "android.permission.RECORD_AUDIO"); adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS"); adb("shell", "pm", "grant", PACKAGE, "android.permission.BLUETOOTH_CONNECT")
+    caller = subprocess.Popen(["node", "apps/mobile/scripts/device-caller.mjs", API, people[1], chat], stdout=subprocess.PIPE, text=True)
+    print(caller.stdout.readline().strip(), flush=True)
+    wait("مكالمة صوتية واردة"); shot("incoming"); tap("رد", exact=True); time.sleep(4); shot("call")
+    print("caller:", caller.stdout.readline().strip(), flush=True)
+    tap("تصغير المكالمة"); wait("العودة إلى المكالمة"); shot("minimized"); tap("العودة إلى المكالمة"); tap("إنهاء", exact=True)
+    print("caller:", caller.stdout.readline().strip(), flush=True); caller.wait(20)
+    time.sleep(3)
 
     adb("shell", "am", "force-stop", PACKAGE)
     print(adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity").decode())

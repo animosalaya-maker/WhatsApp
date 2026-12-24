@@ -1,22 +1,25 @@
-import React, { useState } from "react";
-import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, TextInput, View } from "react-native";
+import React, { useEffect, useState } from "react";
+import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import * as Clipboard from "expo-clipboard";
 import * as ImagePicker from "expo-image-picker";
-import { LinearGradient } from "expo-linear-gradient";
 import { api, errorMessage } from "../api";
-import { Avatar, Button, Header, IconButton, mediaSource, T, Verified } from "../components/ui";
+import { Slide } from "../components/Motion";
+import { Row } from "../components/Row";
+import { Avatar, Button, Header, IconButton, IconName, mediaSource, T } from "../components/ui";
 import { UsernameField } from "../components/UsernameField";
 import { LinkRow, network, NETWORKS, networkOf, shortUrl, toRow, toUrl } from "../links";
 import { colors, fonts, shared } from "../theme";
-import { handle, inviteText, isUsername, Me, Profile } from "../types";
-import { PersonReels, Viewing } from "./Reels";
+import { isUsername, Me, Profile } from "../types";
 
 type Common = { me: Me; token: string; notify: (message: string) => void };
 
-export function ProfileScreen({ me, token, notify, onProfile, onEdit, onSettings, reelVersion, onReel }: Common & { reelVersion: number; onReel: (viewing: Viewing) => void; onProfile: (profile: Profile) => void; onEdit: () => void; onSettings: () => void }) {
+type Part = "name" | "bio" | "username" | "phone" | "links";
+
+export function ProfileScreen({ me, token, notify, onProfile, onBack }: Common & { onProfile: (profile: Profile) => void; onBack: () => void }) {
   const [uploading, setUploading] = useState<"avatar" | "cover" | null>(null);
+  const [part, setPart] = useState<Part | null>(null);
   const { profile } = me;
+  useEffect(() => { const subscription = BackHandler.addEventListener("hardwareBackPress", () => { if (part) setPart(null); else onBack(); return true; }); return () => subscription.remove(); }, [part, onBack]);
 
   async function change(kind: "avatar" | "cover") {
     if (uploading) return;
@@ -32,36 +35,25 @@ export function ProfileScreen({ me, token, notify, onProfile, onEdit, onSettings
     finally { setUploading(null); }
   }
 
+  const line = (icon: IconName, title: string, key: Part, value: string | null | undefined, missing: string) => <Row icon={icon} title={title} text={value || missing} textColor={value ? undefined : colors.accent} onPress={() => setPart(key)} />;
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
-      <Header title="الملف الشخصي"><IconButton name="settings-outline" label="الإعدادات" onPress={onSettings} /></Header>
-      <Pressable accessibilityRole="button" accessibilityLabel="تغيير الغلاف" onPress={() => { void change("cover"); }}>
-        {profile.coverUrl?.startsWith("/media/") ? <Image source={mediaSource(profile.coverUrl, token)} style={styles.cover} />
-          : <LinearGradient colors={["#0b5450", "#072a30", colors.background]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.cover} />}
-        <View style={styles.coverIcon}>{uploading === "cover" ? <ActivityIndicator size="small" color={colors.accent} /> : <Ionicons name="image-outline" size={18} color={colors.accent} />}</View>
-      </Pressable>
-      <View style={styles.identity}>
-        <Pressable accessibilityRole="button" accessibilityLabel="تغيير الصورة الشخصية" onPress={() => { void change("avatar"); }} style={styles.avatarRing}>
-          <Avatar name={profile.displayName} path={profile.avatarUrl} token={token} size={104} />
-          <View style={styles.camera}>{uploading === "avatar" ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Ionicons name="camera" size={16} color={colors.onAccent} />}</View>
+    <View style={{ flex: 1 }}>
+      <Header title="الملف الشخصي" onBack={onBack} />
+      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="تغيير الصورة الشخصية" onPress={() => { void change("avatar"); }} style={{ alignSelf: "center", marginVertical: 22 }}>
+          <Avatar name={profile.displayName} path={profile.avatarUrl} token={token} size={156} />
+          <View style={styles.camera}>{uploading === "avatar" ? <ActivityIndicator color={colors.onAccent} /> : <Ionicons name="camera-outline" size={24} color={colors.onAccent} />}</View>
         </Pressable>
-        <View style={[shared.row, { gap: 6, marginTop: 8 }]}><T style={styles.name}>{profile.displayName}</T>{!!profile.verifiedAt && <Verified size={20} />}</View>
-        {!!profile.bio && <T style={{ textAlign: "center", marginTop: 4 }}>{profile.bio}</T>}
-        <LinkIcons links={profile.links ?? []} notify={notify} />
-      </View>
-      <View style={{ padding: 16, gap: 12 }}>
-        <Button title="تعديل الملف الشخصي" outline onPress={onEdit} />
-        <View style={[shared.card, shared.row, { paddingStart: 16, paddingVertical: 8 }]}>
-          <View style={{ flex: 1 }}>
-            <T style={{ color: colors.muted, fontSize: 12 }}>معرّفك الشخصي</T>
-            <T selectable style={{ fontFamily: fonts.bold, color: colors.accent, fontSize: 17 }}>{handle(profile.username ?? "")}</T>
-          </View>
-          <IconButton name="copy-outline" label="نسخ المعرّف" onPress={() => { void Clipboard.setStringAsync(`@${profile.username}`).then(() => notify("تم نسخ المعرّف.")); }} />
-          <IconButton name="share-social-outline" label="مشاركة المعرّف" onPress={() => { void Share.share({ message: inviteText(profile.username ?? "") }); }} />
-        </View>
-      </View>
-      <PersonReels waslId={me.waslId} own token={token} version={reelVersion} notify={notify} onOpen={onReel} />
-    </ScrollView>
+        {line("person-outline", "الاسم", "name", profile.displayName, "")}
+        {line("information-circle-outline", "حول", "bio", profile.bio, "اكتب نبذة عنك")}
+        {line("at-outline", "اسم المستخدم", "username", profile.username, "")}
+        {line("call-outline", "الهاتف", "phone", profile.phone && `\u2066${profile.phone}\u2069`, "إضافة رقم الهاتف")}
+        {line("link-outline", "روابط", "links", profile.links?.map(url => networkOf(url).label).join("، "), "إضافة روابط")}
+        <Row icon="image-outline" title="صورة الغلاف" text={uploading === "cover" ? "جارٍ الرفع…" : profile.coverUrl ? "اضغط لتغييرها" : "إضافة غلاف"} textColor={profile.coverUrl ? undefined : colors.accent} onPress={() => { void change("cover"); }} />
+        {profile.coverUrl?.startsWith("/media/") && <Image source={mediaSource(profile.coverUrl, token)} style={styles.cover} />}
+      </ScrollView>
+      {part && <Slide key={part}><EditProfileScreen part={part} me={me} token={token} onProfile={onProfile} onBack={() => setPart(null)} /></Slide>}
+    </View>
   );
 }
 
@@ -76,7 +68,9 @@ export function LinkIcons({ links, notify }: { links: string[]; notify: (message
   })}</View>;
 }
 
-export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common, "notify"> & { onProfile: (profile: Profile) => void; onBack: () => void }) {
+const PART: Record<Part, string> = { name: "الاسم", bio: "حول", username: "اسم المستخدم", phone: "الهاتف", links: "روابط" };
+
+function EditProfileScreen({ part, me, token, onProfile, onBack }: Omit<Common, "notify"> & { part: Part; onProfile: (profile: Profile) => void; onBack: () => void }) {
   const [name, setName] = useState(me.profile.displayName);
   const [username, setUsername] = useState(me.profile.username ?? "");
   const [bio, setBio] = useState(me.profile.bio ?? "");
@@ -101,19 +95,16 @@ export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common,
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <Header title="تعديل الملف الشخصي" onBack={onBack} />
+      <Header title={PART[part]} onBack={onBack} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 8 }}>
-        <T>الاسم الظاهر</T>
-        <TextInput accessibilityLabel="الاسم الظاهر" value={name} onChangeText={setName} maxLength={60} style={shared.input} />
-        <T>المعرّف الشخصي</T>
-        <UsernameField value={username} onChange={setUsername} current={me.profile.username} />
-        <T>النبذة</T>
-        <TextInput accessibilityLabel="النبذة" value={bio} onChangeText={setBio} maxLength={160} multiline style={[shared.input, { minHeight: 96, textAlignVertical: "top" }]} />
-        <T>رقم الهاتف (اختياري)</T>
-        <TextInput accessibilityLabel="رقم الهاتف" value={phone} onChangeText={setPhone} maxLength={20} keyboardType="phone-pad" placeholder="+90 5xx xxx xx xx" placeholderTextColor={colors.muted} style={shared.input} />
-        <T style={{ color: colors.muted, fontSize: 12 }}>يظهر لمن راسلتهم، ويمكنك إخفاؤه من الإعدادات.</T>
-        <T>الروابط</T>
-        {links.map((link, index) => {
+        {part === "name" && <TextInput autoFocus accessibilityLabel="الاسم الظاهر" value={name} onChangeText={setName} maxLength={60} style={shared.input} />}
+        {part === "username" && <UsernameField value={username} onChange={setUsername} current={me.profile.username} />}
+        {part === "bio" && <TextInput autoFocus accessibilityLabel="النبذة" value={bio} onChangeText={setBio} maxLength={160} multiline style={[shared.input, { minHeight: 96, textAlignVertical: "top" }]} />}
+        {part === "phone" && <>
+        <TextInput autoFocus accessibilityLabel="رقم الهاتف" value={phone} onChangeText={setPhone} maxLength={20} keyboardType="phone-pad" placeholder="+90 5xx xxx xx xx" placeholderTextColor={colors.muted} style={shared.input} />
+        <T style={{ color: colors.muted, fontSize: 12 }}>يظهر لمن راسلتهم، ويمكنك إخفاؤه من الخصوصية.</T>
+        </>}
+        {part === "links" && links.map((link, index) => {
           const { icon, color, label } = network(link.network);
           return (
             <View key={index} style={[shared.row, { gap: 8 }]}>
@@ -123,7 +114,7 @@ export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common,
             </View>
           );
         })}
-        {links.length < 5 && <Button title="إضافة رابط" outline icon="add" onPress={() => setChoosing(true)} />}
+        {part === "links" && links.length < 5 && <Button title="إضافة رابط" outline icon="add" onPress={() => setChoosing(true)} />}
         {!!error && <T style={{ color: colors.danger }}>{error}</T>}
         <View style={{ height: 6 }} />
         <Button title="حفظ" busy={busy} disabled={name.trim().length < 2 || !isUsername(username)} onPress={() => { void save(); }} />
@@ -139,11 +130,7 @@ export function EditProfileScreen({ me, token, onProfile, onBack }: Omit<Common,
 
 const styles = StyleSheet.create({
   cover: { height: 170, width: "100%", backgroundColor: colors.raised },
-  coverIcon: { position: "absolute", top: 12, end: 12, width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(3,7,9,0.65)", alignItems: "center", justifyContent: "center" },
-  identity: { alignItems: "center", marginTop: -56, paddingHorizontal: 24 },
-  avatarRing: { borderRadius: 58, borderWidth: 3, borderColor: colors.accent, backgroundColor: colors.background, padding: 1 },
-  camera: { position: "absolute", bottom: 0, start: 0, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
-  name: { fontFamily: fonts.bold, fontSize: 21 },
+  camera: { position: "absolute", bottom: 0, start: 0, width: 48, height: 48, borderRadius: 24, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
   links: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 10, marginTop: 12 },
   linkIcon: { minWidth: 46, height: 46, paddingHorizontal: 12, borderRadius: 23, flexDirection: "row", gap: 7, alignItems: "center", justifyContent: "center", backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.line },
   scrim: { flex: 1, justifyContent: "center", padding: 26, backgroundColor: "rgba(0,0,0,0.6)" },

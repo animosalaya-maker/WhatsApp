@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { api, errorMessage } from "../api";
-import { Avatar, Button, Header, IconButton, mediaSource, T } from "../components/ui";
+import { Avatar, Button, Fab, Header, IconButton, mediaSource, T } from "../components/ui";
 import { Skeleton } from "../components/Motion";
 import { timeAgo } from "../format";
 import { colors, fonts, shared } from "../theme";
@@ -33,29 +33,40 @@ export function StatusScreen({ me, token, active, notify }: { me: Me; token: str
 
   return (
     <View style={{ flex: 1 }}>
-      <Header title="الحالة"><IconButton name="add-circle-outline" label="إضافة حالة" color={colors.accent} onPress={() => setComposing(true)} /></Header>
+      <Header title="التحديثات" />
       {!feed ? <View style={styles.center}>{failed ? <Button title="إعادة المحاولة" outline onPress={() => { void load(); }} /> : <Skeleton style={{ alignSelf: "stretch", flex: 1 }} />}</View> : (
         <ScrollView contentContainerStyle={{ paddingBottom: 30 }} refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.accent]} tintColor={colors.accent} progressBackgroundColor={colors.raised} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}>
-          <Pressable accessibilityRole="button" style={styles.row} onPress={() => feed.mine.length ? setViewing({ name: "حالتي", avatarUrl: me.profile.avatarUrl, statuses: feed.mine, mine: true }) : setComposing(true)}>
-            <View style={[styles.ring, !feed.mine.length && { borderColor: colors.line }]}><Avatar name={me.profile.displayName} path={me.profile.avatarUrl} token={token} size={52} /></View>
-            <View style={{ flex: 1 }}><T style={styles.name}>حالتي</T><T style={styles.meta}>{feed.mine.length ? timeAgo(last(feed.mine).createdAt) : "اضغط لإضافة حالة"}</T></View>
-          </Pressable>
-          <T style={styles.section}>آخر التحديثات</T>
-          {!feed.people.length && <T style={{ color: colors.muted, paddingHorizontal: 16 }}>لا توجد حالات من أصدقائك الآن.</T>}
-          {feed.people.map(person => {
-            const name = person.displayName || (person.username ? `@${person.username}` : "مستخدم");
-            return (
-              <Pressable key={person.waslId} accessibilityRole="button" style={styles.row} onPress={() => setViewing({ name, avatarUrl: person.avatarUrl, statuses: person.statuses })}>
-                <View style={styles.ring}><Avatar name={name} path={person.avatarUrl} token={token} size={52} /></View>
-                <View style={{ flex: 1 }}><T numberOfLines={1} style={styles.name}>{name}</T><T style={styles.meta}>{timeAgo(last(person.statuses).createdAt)}</T></View>
-              </Pressable>
-            );
-          })}
+          <T style={styles.section}>الحالة</T>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="إضافة حالة" onPress={() => setComposing(true)} style={[styles.card, { alignItems: "center", backgroundColor: colors.surface }]}>
+              <View style={{ marginTop: 22 }}><Avatar name={me.profile.displayName} path={me.profile.avatarUrl} token={token} size={62} /><View style={styles.plus}><Ionicons name="add" size={17} color={colors.onAccent} /></View></View>
+              <T style={styles.cardName}>إضافة حالة</T>
+            </Pressable>
+            {!!feed.mine.length && <Card name="حالتي" avatarUrl={me.profile.avatarUrl} post={last(feed.mine)} token={token} onPress={() => setViewing({ name: "حالتي", avatarUrl: me.profile.avatarUrl, statuses: feed.mine, mine: true })} />}
+            {feed.people.map(person => {
+              const name = person.displayName || (person.username ? `@${person.username}` : "مستخدم");
+              return <Card key={person.waslId} name={name} avatarUrl={person.avatarUrl} post={last(person.statuses)} token={token} onPress={() => setViewing({ name, avatarUrl: person.avatarUrl, statuses: person.statuses })} />;
+            })}
+          </ScrollView>
+          {!feed.people.length && <T style={{ color: colors.muted, padding: 16 }}>لا توجد حالات من أصدقائك الآن.</T>}
         </ScrollView>
       )}
+      <Fab icon="camera" label="إضافة حالة" onPress={() => setComposing(true)} />
       <Composer open={composing} token={token} onClose={() => setComposing(false)} onPosted={() => { setComposing(false); void load(); }} />
       {viewing && <StatusViewer {...viewing} token={token} onClose={() => setViewing(null)} onDelete={viewing.mine ? post => { void remove(post); } : undefined} />}
     </View>
+  );
+}
+
+/** The newest picture or text of a person, with the person above it. */
+function Card({ name, avatarUrl, post, token, onPress }: { name: string; avatarUrl?: string | null; post: StatusPost; token: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`حالة ${name}`} onPress={onPress} style={styles.card}>
+      {post.imageUrl ? <Image source={mediaSource(post.imageUrl, token)} style={StyleSheet.absoluteFill} /> : <LinearGradient colors={["#0b5450", "#072a30"]} style={[StyleSheet.absoluteFill, { justifyContent: "center", padding: 8 }]}><T numberOfLines={3} style={{ textAlign: "center", fontSize: 12 }}>{post.body}</T></LinearGradient>}
+      <View style={[styles.ring, { margin: 8, alignSelf: "flex-start" }]}><Avatar name={name} path={avatarUrl} token={token} size={38} /></View>
+      <LinearGradient colors={["transparent", "rgba(0,0,0,0.8)"]} style={styles.shade} />
+      <T numberOfLines={1} style={styles.cardName}>{name}</T>
+    </Pressable>
   );
 }
 
@@ -136,6 +147,10 @@ export function StatusViewer({ name, avatarUrl, statuses, token, onClose, onDele
 }
 
 const styles = StyleSheet.create({
+  card: { width: 104, height: 172, borderRadius: 16, overflow: "hidden", borderWidth: 1, borderColor: colors.line, backgroundColor: colors.raised },
+  cardName: { position: "absolute", bottom: 8, start: 8, end: 8, fontFamily: fonts.medium, fontSize: 13 },
+  shade: { position: "absolute", bottom: 0, start: 0, end: 0, height: 60 },
+  plus: { position: "absolute", bottom: -2, end: -2, width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: colors.surface, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 9 },
   ring: { padding: 2, borderRadius: 32, borderWidth: 2.5, borderColor: colors.accent },

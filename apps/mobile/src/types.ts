@@ -9,12 +9,17 @@ export type DeviceSession = { id: string; deviceName?: string | null; deviceType
 export type BlockedUser = { blocked: { waslId: string; profile?: Profile | null } };
 export type Message = {
   id: string; conversationId?: string; senderId: string; body: string; createdAt: string; editedAt?: string | null;
-  attachment?: Attachment; attachments?: Attachment[];
+  attachment?: Attachment; attachments?: Attachment[]; starred?: boolean;
 };
 export type Conversation = {
   id: string; favorite?: boolean; unreadCount?: number; peerReadAt?: string | null;
   peer?: Peer | null; lastMessage?: Message | null;
+  /** Personal notes: a chat with yourself. */
+  self?: boolean;
+  pinnedAt?: string | null; archived?: boolean; mutedUntil?: string | null; saveMedia?: boolean; lists?: string[]; disappearSeconds?: number | null; restricted?: boolean;
 };
+export type ChatPreferences = { favorite?: boolean; pinned?: boolean; archived?: boolean; saveMedia?: boolean; muteSeconds?: number; lists?: string[] };
+export type ChatDetails = { favorite: boolean; archived: boolean; pinnedAt: string | null; mutedUntil: string | null; saveMedia: boolean; lists: string[]; disappearSeconds: number | null; restricted: boolean; counts: { media: number; docs: number; links: number }; starred: number; recent: Message[] };
 
 export type StatusPost = { id: string; body?: string | null; imageUrl?: string | null; createdAt: string; expiresAt: string };
 export type StatusFeed = { mine: StatusPost[]; people: { waslId: string; username?: string | null; displayName?: string | null; avatarUrl?: string | null; statuses: StatusPost[] }[] };
@@ -28,7 +33,7 @@ export type CallRecord = { id: string; conversationId: string; video: boolean; o
 export const personName = (peer?: Peer | null) => peer?.profile?.displayName || (peer?.username ? handle(peer.username) : peer?.waslId) || "حساب محذوف";
 export const ATTACHMENT_BODY = "[attachment]";
 export const attachmentsOf = (message: Message) => message.attachments ?? (message.attachment ? [message.attachment] : []);
-export const peerName = (conversation: Conversation) => personName(conversation.peer);
+export const peerName = (conversation: Conversation) => (conversation.self ? "ملاحظاتي الشخصية" : personName(conversation.peer));
 
 /** Isolated left-to-right, so the @ stays in front inside Arabic text. */
 export const handle = (username: string) => `\u2066@${username}\u2069`;

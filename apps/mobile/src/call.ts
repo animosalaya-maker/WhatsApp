@@ -10,13 +10,16 @@ export type CallState = {
   peerMuted: boolean; peerCamera: boolean; peerSharing: boolean;
   local: MediaStream | null; remote: MediaStream | null;
   connectedAt: number | null; reconnecting: boolean; message: string;
+  /** The other phone really rings; it may be in another call meanwhile. */
+  ringing: boolean; calleeBusy: boolean;
+  held: boolean; peerHeld: boolean;
 };
 type Media = { audio: boolean; video: boolean; screen: boolean };
-type Signal = { type: "description"; description: any } | { type: "candidate"; candidate: any } | ({ type: "media" } & Media) | { type: "restart" };
+type Signal = { type: "description"; description: any } | { type: "candidate"; candidate: any } | ({ type: "media" } & Media) | { type: "restart" } | { type: "hold"; on: boolean };
 type Incoming = { callId: string; conversationId: string; video: boolean; from: { waslId: string; displayName: string; username?: string | null; avatarUrl?: string | null } };
 
 const START_ERRORS: Record<string, string> = {
-  BUSY: "المستخدم في مكالمة أخرى.",
+  BUSY: "المستخدم مشغول بمكالمتين الآن.",
   NOT_ALLOWED: "هذا الشخص لا يستقبل مكالمات منك.",
   OFFLINE: "غير متصل الآن. ستظهر له مكالمة فائتة.",
   ALREADY_IN_CALL: "أنت في مكالمة على جهاز آخر.",
@@ -29,53 +32,45 @@ const END_REASONS: Record<string, string> = {
 };
 const GIVE_UP_MS = 40_000;
 
+type Host = { changed(): void; finished(line: Line): void; hasOther(line: Line): boolean; incoming(payload: Incoming): void };
+
 /**
- * One call at a time. Sound and one picture channel are negotiated when the call starts;
+ * One call. Sound and one picture channel are negotiated when the call starts;
  * the camera, the screen or nothing is then placed on that channel without negotiating again.
  */
-export class CallEngine {
+class Line {
   state: CallState | null = null;
-  private listeners = new Set<() => void>();
-  private socket: Socket | null = null;
-  private callId: string | null = null;
+  socket: Socket | null = null;
+  callId: string | null = null;
   private iceServers: any[] = [];
   private pc: any = null;
   private audioTrack: any = null;
   private cameraTrack: any = null;
   private screenTrack: any = null;
   private videoSender: any = null;
+  private resumeCamera = false;
   private candidates: any[] = [];
   // Signals are applied strictly in order, because each step is asynchronous.
   private queue: Promise<void> = Promise.resolve();
   private giveUp: ReturnType<typeof setTimeout> | null = null;
   private clearTimer: ReturnType<typeof setTimeout> | null = null;
 
-  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  getState = () => this.state;
+  constructor(private host: Host) {}
+  get live() { return !!this.state && this.state.phase !== "ended"; }
 
   private set(patch: Partial<CallState>) {
     if (!this.state) return;
     this.state = { ...this.state, ...patch };
-    this.listeners.forEach(listener => listener());
+    this.host.changed();
   }
 
-  attach(socket: Socket) {
-    this.socket = socket;
-    const mine = (payload: { callId: string }) => payload.callId === this.callId;
-    const handlers: Record<string, (payload: any) => void> = {
-      "messaging:ready": () => { void this.sync(); },
-      "call:incoming": (payload: Incoming) => this.receive(payload),
-      "call:accepted": payload => { if (mine(payload)) this.accepted(); },
-      "call:signal": payload => { if (mine(payload)) this.enqueue(() => this.onSignal(payload.data)); },
-      "call:ended": payload => { if (mine(payload)) this.finish(END_REASONS[payload.reason] ?? END_REASONS.ended); },
-    };
-    for (const [event, handler] of Object.entries(handlers)) socket.on(event, handler);
-    if (socket.connected) void this.sync();
-    return () => { for (const [event, handler] of Object.entries(handlers)) socket.off(event, handler); if (this.socket === socket) this.socket = null; };
+  handle(event: string, payload: any) {
+    if (event === "messaging:ready") return void this.sync();
+    if (!this.callId || payload.callId !== this.callId) return;
+    if (event === "call:accepted") this.accepted();
+    else if (event === "call:signal") this.enqueue(() => this.onSignal(payload.data));
+    else if (event === "call:ended") this.finish(END_REASONS[payload.reason] ?? END_REASONS.ended);
   }
-
-  /** Signing out. */
-  dispose() { this.hangUp(); }
 
   private async ask(event: string, payload: object): Promise<any> {
     try { return await this.socket?.timeout(12_000).emitWithAck(event, payload) ?? { ok: false }; } catch { return { ok: false }; }
@@ -90,13 +85,13 @@ export class CallEngine {
     if (this.clearTimer) { clearTimeout(this.clearTimer); this.clearTimer = null; }
     this.state = {
       ...patch, muted: false, speaker: patch.video, camera: false, sharing: false, busyMedia: false, peerMuted: false, peerCamera: patch.video, peerSharing: false,
-      local: null, remote: null, connectedAt: null, reconnecting: false, message: "",
+      local: null, remote: null, connectedAt: null, reconnecting: false, message: "", ringing: false, calleeBusy: false, held: false, peerHeld: false,
     };
-    this.listeners.forEach(listener => listener());
+    this.host.changed();
   }
 
   async start(conversationId: string, peer: CallPeer, video: boolean) {
-    if (this.state && this.state.phase !== "ended") return;
+    if (this.live) return;
     this.open({ phase: "outgoing", outgoing: true, conversationId, peer, video });
     const attempt = this.state;
     const still = () => !!this.state && this.state.phase !== "ended" && this.state.conversationId === conversationId;
@@ -110,14 +105,35 @@ export class CallEngine {
     if (!result.ok) return still() || attempt === this.state ? this.finish(START_ERRORS[result.code] ?? "تعذّر الاتصال. تحقق من الإنترنت.") : undefined;
     if (!still()) { this.socket?.emit("call:end", { callId: result.callId }); return; }
     this.callId = result.callId; this.iceServers = result.iceServers;
+    if (this.state?.phase === "outgoing") this.set({ ringing: true, calleeBusy: !!result.waiting });
   }
 
-  private receive(payload: Incoming) {
-    if (payload.callId === this.callId || (this.state && this.state.phase !== "ended")) return;
+  receive(payload: Incoming, second: boolean) {
     this.callId = payload.callId;
     this.open({ phase: "incoming", outgoing: false, conversationId: payload.conversationId, video: payload.video, peer: { name: payload.from.displayName, username: payload.from.username, avatarUrl: payload.from.avatarUrl } });
-    callNotice.ring(payload.from.displayName, payload.video);
+    if (second) callNotice.waiting(); else this.ring();
   }
+  ring() { if (this.state) callNotice.ring(this.state.peer.name, this.state.video); }
+
+  /** On hold nobody hears or sees the other, but the connection stays. */
+  async hold(on: boolean) {
+    if (!this.live || this.state!.held === on || this.state!.phase === "incoming") return;
+    if (on) {
+      if (this.screenTrack) await this.stopShare();
+      this.resumeCamera = !!this.cameraTrack;
+      if (this.cameraTrack) await this.toggleCamera();
+    }
+    this.set({ held: on });
+    if (this.audioTrack) this.audioTrack.enabled = !on && !this.state?.muted;
+    this.hearPeer();
+    this.signal({ type: "hold", on });
+    if (on) return;
+    callNotice.ongoing(this.state?.peer.name ?? "WASL");
+    callAudio.speaker(!!this.state?.speaker);
+    if (this.resumeCamera && !this.cameraTrack) await this.toggleCamera();
+    this.resumeCamera = false;
+  }
+  private hearPeer() { for (const receiver of this.pc?.getReceivers?.() ?? []) if (receiver.track?.kind === "audio") receiver.track.enabled = !this.state?.held; }
 
   async accept() {
     const id = this.callId;
@@ -159,7 +175,8 @@ export class CallEngine {
     pc.addEventListener("track", (event: any) => {
       // Sound plays by itself. Android's view looks for a picture only once, when it receives a stream,
       // so the stream must already contain the picture.
-      if (this.pc !== pc || event.track?.kind !== "video") return;
+      if (this.pc !== pc) return;
+      if (event.track?.kind !== "video") return this.hearPeer();
       this.set({ remote: new MediaStream([event.track]) });
     });
     pc.addEventListener("connectionstatechange", () => { if (this.pc === pc) this.onConnection(pc.connectionState); });
@@ -200,6 +217,7 @@ export class CallEngine {
 
   private async onSignal(data: Signal) {
     if (data.type === "media") return this.set({ peerMuted: !data.audio, peerCamera: data.video, peerSharing: data.screen });
+    if (data.type === "hold") return this.set({ peerHeld: data.on });
     if (data.type === "restart") { if (this.state?.outgoing) this.recover(); return; }
     if (!this.pc) { if (this.state?.outgoing) return; await this.connect(); }
     if (data.type === "candidate") {
@@ -244,7 +262,7 @@ export class CallEngine {
   toggleMute() {
     if (!this.state) return;
     const muted = !this.state.muted;
-    if (this.audioTrack) this.audioTrack.enabled = !muted;
+    if (this.audioTrack) this.audioTrack.enabled = !muted && !this.state.held;
     this.set({ muted }); this.sendMedia();
   }
 
@@ -304,17 +322,18 @@ export class CallEngine {
     track?.stop();
   }
 
-  private async sync() {
+  async sync() {
     const id = this.callId;
     const result = await this.ask("call:sync", id ? { callId: id } : {});
     if (!result.ok || this.callId !== id) return;
+    if (result.incoming && result.incoming.callId !== id) this.host.incoming(result.incoming);
     if (id) {
       if (result.active) {
         if (result.answered && this.state?.phase === "outgoing") this.accepted();
         else if (this.pc && this.pc.connectionState !== "connected") this.recover();
-        else if (this.pc) this.sendMedia();
-      } else if (!result.incoming) this.finish(END_REASONS.ended);
-    } else if (result.incoming) this.receive(result.incoming);
+        else if (this.pc) { this.sendMedia(); this.signal({ type: "hold", on: !!this.state?.held }); }
+      } else if (result.incoming?.callId !== id) this.finish(END_REASONS.ended);
+    }
   }
 
   hangUp() { this.end(this.state?.phase === "incoming" ? "تم رفض المكالمة" : "انتهت المكالمة"); }
@@ -326,9 +345,9 @@ export class CallEngine {
 
   private finish(message: string) {
     if (!this.state || this.state.phase === "ended") return;
-    callNotice.stopRinging();
-    callAudio.end();
-    callNotice.finished();
+    const last = !this.host.hasOther(this);
+    if (this.state.phase === "incoming" || last) callNotice.stopRinging();
+    if (last) { callAudio.end(); callNotice.finished(); }
     if (this.giveUp) { clearTimeout(this.giveUp); this.giveUp = null; }
     this.callId = null; this.candidates = []; this.videoSender = null;
     const pc = this.pc;
@@ -336,11 +355,105 @@ export class CallEngine {
     this.releaseMedia();
     try { pc?.close(); } catch { /* already closed */ }
     this.set({ phase: "ended", message, local: null, remote: null, reconnecting: false, sharing: false, camera: false });
-    this.clearTimer = setTimeout(() => { this.state = null; this.listeners.forEach(listener => listener()); }, 2200);
+    // With another call open there is nothing to show about this one.
+    if (!last) { this.state = null; return this.host.finished(this); }
+    this.clearTimer = setTimeout(() => { this.state = null; this.host.changed(); }, 2200);
   }
 
   private releaseMedia() {
     for (const track of [this.audioTrack, this.cameraTrack, this.screenTrack]) { try { track?.stop(); } catch { /* already stopped */ } }
     this.audioTrack = this.cameraTrack = this.screenTrack = null;
   }
+}
+
+/** The call on screen and, when there is one, a second call that rings or is on hold. */
+export class CallEngine {
+  private listeners = new Set<() => void>();
+  private lines: [Line, Line];
+  private current: Line;
+  private view: { call: CallState | null; other: CallState | null } = { call: null, other: null };
+
+  constructor() {
+    const host: Host = {
+      changed: () => this.changed(),
+      hasOther: line => this.lines.some(item => item !== line && item.live),
+      incoming: payload => this.receive(payload),
+      finished: line => {
+        const other = this.lines.find(item => item !== line)!;
+        if (this.current === line) {
+          this.current = other;
+          // The waiting call becomes an ordinary one; a held call continues.
+          if (other.state?.phase === "incoming") { callAudio.end(); callNotice.finished(); other.ring(); } else void other.hold(false);
+        }
+        this.changed();
+      },
+    };
+    this.lines = [new Line(host), new Line(host)];
+    this.current = this.lines[0];
+  }
+
+  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
+  getState = () => this.view.call;
+  getOther = () => this.view.other;
+  get state() { return this.view.call; }
+  private get other() { return this.lines.find(line => line !== this.current)!; }
+  private changed() {
+    this.view = { call: this.current.state, other: this.other.live ? this.other.state : null };
+    this.listeners.forEach(listener => listener());
+  }
+
+  attach(socket: Socket) {
+    for (const line of this.lines) line.socket = socket;
+    const events = ["messaging:ready", "call:accepted", "call:signal", "call:ended"];
+    const handlers = events.map(event => [event, (payload: any) => this.lines.forEach(line => line.handle(event, payload))] as const);
+    const incoming = (payload: Incoming) => this.receive(payload);
+    for (const [event, handler] of handlers) socket.on(event, handler);
+    socket.on("call:incoming", incoming);
+    if (socket.connected) for (const line of this.lines) void line.sync();
+    return () => {
+      for (const [event, handler] of handlers) socket.off(event, handler);
+      socket.off("call:incoming", incoming);
+      for (const line of this.lines) if (line.socket === socket) line.socket = null;
+    };
+  }
+
+  private receive(payload: Incoming) {
+    if (this.lines.some(line => line.live && line.callId === payload.callId)) return;
+    const second = this.current.live;
+    const line = second ? this.other : this.current;
+    if (!line.live) line.receive(payload, second);
+  }
+
+  async start(conversationId: string, peer: CallPeer, video: boolean) { if (!this.lines.some(line => line.live)) await this.current.start(conversationId, peer, video); }
+  accept() { return this.current.accept(); }
+  hangUp() { this.current.hangUp(); }
+  dispose() { for (const line of this.lines) line.hangUp(); }
+
+  /** Answers the second call and ends or holds the first. */
+  async answerSecond(keep: boolean) {
+    const [first, second] = [this.current, this.other];
+    if (second.state?.phase !== "incoming") return;
+    callNotice.stopRinging();
+    // A call that is not connected yet cannot be put on hold.
+    if (keep && first.state?.phase === "active") await first.hold(true);
+    this.current = second;
+    this.changed();
+    if (first.live && !first.state?.held) first.hangUp();
+    await second.accept();
+  }
+  declineSecond() { this.other.hangUp(); }
+  async swap() {
+    const [first, second] = [this.current, this.other];
+    if (!second.live || second.state?.phase === "incoming") return;
+    await first.hold(true);
+    this.current = second;
+    this.changed();
+    await second.hold(false);
+  }
+
+  toggleMute() { this.current.toggleMute(); }
+  toggleSpeaker() { this.current.toggleSpeaker(); }
+  toggleCamera() { return this.current.toggleCamera(); }
+  flipCamera() { this.current.flipCamera(); }
+  toggleShare() { return this.current.toggleShare(); }
 }
